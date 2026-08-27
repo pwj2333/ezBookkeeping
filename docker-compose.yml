@@ -1,0 +1,15 @@
+services:
+  ezbookkeeping:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: ezbookkeeping:local
+    container_name: ezbookkeeping
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    volumes:
+      # SQLite database (data/ezbookkeeping.db) and application data.
+      - ./data:/ezbookkeeping/data
+      - ./log:/ezbookkeeping/log
+      - ./storage:/ezbookkeeping/storage
