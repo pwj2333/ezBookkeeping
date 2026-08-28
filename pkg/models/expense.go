@@ -3,11 +3,16 @@ package models
 import (
 	"errors"
 	"math"
+	"strings"
+	"time"
 )
 
 var (
-	ErrExpenseDocumentVersionConflict = errors.New("expense document version conflict")
-	ErrExpenseDocumentNotEditable     = errors.New("expense document is not editable")
+	ErrExpenseDocumentVersionConflict      = errors.New("expense document version conflict")
+	ErrExpenseDocumentNotEditable          = errors.New("expense document is not editable")
+	ErrExpenseDocumentInvalidTransition    = errors.New("invalid expense document status transition")
+	ErrExpenseDocumentRejectReasonRequired = errors.New("expense document rejection reason required")
+	ErrExpenseDocumentSelfApproval         = errors.New("expense document creator cannot approve")
 )
 
 // ExpenseDocumentStatus describes the workflow state of an expense document.
@@ -34,6 +39,8 @@ type ExpenseDocument struct {
 	UpdatedByUid      int64                 `xorm:"INDEX NOT NULL"`
 	SubmittedByUid    int64                 `xorm:"INDEX NOT NULL"`
 	ReviewedByUid     int64                 `xorm:"INDEX NOT NULL"`
+	ReviewedUnixTime  int64                 `xorm:"INDEX NOT NULL"`
+	RejectionReason   string                `xorm:"VARCHAR(255) NOT NULL"`
 	DepartmentId      int64                 `xorm:"INDEX NOT NULL"`
 	ProjectId         int64                 `xorm:"INDEX NOT NULL"`
 	ExpenseDate       int64                 `xorm:"INDEX NOT NULL"`
@@ -44,6 +51,100 @@ type ExpenseDocument struct {
 	UpdatedUnixTime   int64
 	Deleted           bool `xorm:"UNIQUE(UQE_expense_document_book_no_deleted) INDEX NOT NULL"`
 	DeletedUnixTime   int64
+}
+
+func (d *ExpenseDocument) transition(status ExpenseDocumentStatus, actorUid int64) {
+	d.Status = status
+	d.UpdatedByUid = actorUid
+	d.UpdatedUnixTime = time.Now().Unix()
+	d.Version++
+}
+
+// Submit moves a draft or rejected document into the approval queue.
+func (d *ExpenseDocument) Submit(actor ...int64) error {
+	if d == nil || d.Deleted || (d.Status != EXPENSE_DOCUMENT_STATUS_DRAFT && d.Status != EXPENSE_DOCUMENT_STATUS_REJECTED) {
+		return ErrExpenseDocumentInvalidTransition
+	}
+	var actorUid int64
+	if len(actor) > 0 {
+		actorUid = actor[0]
+	}
+	d.SubmittedByUid = actorUid
+	d.RejectionReason = ""
+	d.transition(EXPENSE_DOCUMENT_STATUS_SUBMITTED, actorUid)
+	return nil
+}
+
+// Approve records the reviewer and approves a submitted document. The optional
+// allowSelfApprove flag is intended for explicitly configured single-person books.
+func (d *ExpenseDocument) Approve(args ...interface{}) error {
+	if d == nil || d.Deleted || d.Status != EXPENSE_DOCUMENT_STATUS_SUBMITTED {
+		return ErrExpenseDocumentInvalidTransition
+	}
+	var reviewerUid int64
+	allow := false
+	for _, arg := range args {
+		switch v := arg.(type) {
+		case int64:
+			reviewerUid = v
+		case int:
+			reviewerUid = int64(v)
+		case bool:
+			allow = v
+		}
+	}
+	if d.SubmittedByUid != 0 && d.SubmittedByUid == reviewerUid && !allow {
+		return ErrExpenseDocumentSelfApproval
+	}
+	d.ReviewedByUid = reviewerUid
+	d.ReviewedUnixTime = time.Now().Unix()
+	d.transition(EXPENSE_DOCUMENT_STATUS_APPROVED, reviewerUid)
+	return nil
+}
+
+// Reject returns a submitted document to the rejected state. It accepts either
+// Reject(reason) or Reject(reviewerUid, reason) for callers that need reviewer attribution.
+func (d *ExpenseDocument) Reject(args ...interface{}) error {
+	if d == nil || d.Deleted || d.Status != EXPENSE_DOCUMENT_STATUS_SUBMITTED {
+		return ErrExpenseDocumentInvalidTransition
+	}
+	var reviewer int64
+	var reason string
+	for _, arg := range args {
+		switch v := arg.(type) {
+		case string:
+			reason = v
+		case int64:
+			reviewer = v
+		case int:
+			reviewer = int64(v)
+		}
+	}
+	if strings.TrimSpace(reason) == "" {
+		return ErrExpenseDocumentRejectReasonRequired
+	}
+	d.ReviewedByUid = reviewer
+	d.ReviewedUnixTime = time.Now().Unix()
+	d.RejectionReason = strings.TrimSpace(reason)
+	d.transition(EXPENSE_DOCUMENT_STATUS_REJECTED, reviewer)
+	return nil
+}
+
+// Resubmit sends a rejected document back for approval.
+func (d *ExpenseDocument) Resubmit(actor ...int64) error { return d.Submit(actor...) }
+
+// Void permanently voids a document. Posted documents may be voided for
+// correction, but a voided document cannot re-enter the workflow.
+func (d *ExpenseDocument) Void(actor ...int64) error {
+	if d == nil || d.Deleted || d.Status == EXPENSE_DOCUMENT_STATUS_VOIDED {
+		return ErrExpenseDocumentInvalidTransition
+	}
+	var actorUid int64
+	if len(actor) > 0 {
+		actorUid = actor[0]
+	}
+	d.transition(EXPENSE_DOCUMENT_STATUS_VOIDED, actorUid)
+	return nil
 }
 
 // UpdateWithVersion applies an edit only when expectedVersion matches the

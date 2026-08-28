@@ -127,3 +127,38 @@ func TestExpenseItemTemplateVisibility(t *testing.T) {
 		t.Fatal("deleted template must not be usable")
 	}
 }
+
+func TestExpenseDocumentApprovalWorkflow(t *testing.T) {
+	d := &ExpenseDocument{Status: EXPENSE_DOCUMENT_STATUS_DRAFT, Version: 1, CreatedByUid: 10}
+	if err := d.Submit(10); err != nil || d.Status != EXPENSE_DOCUMENT_STATUS_SUBMITTED || d.SubmittedByUid != 10 {
+		t.Fatalf("submit failed: %v", err)
+	}
+	if err := d.Approve(10); !errors.Is(err, ErrExpenseDocumentSelfApproval) {
+		t.Fatalf("expected self approval rejection, got %v", err)
+	}
+	if err := d.Reject(20, "missing invoice"); err != nil || d.Status != EXPENSE_DOCUMENT_STATUS_REJECTED || d.ReviewedByUid != 20 || d.RejectionReason != "missing invoice" {
+		t.Fatalf("reject failed: %v", err)
+	}
+	if err := d.Resubmit(10); err != nil || d.Status != EXPENSE_DOCUMENT_STATUS_SUBMITTED {
+		t.Fatalf("resubmit failed: %v", err)
+	}
+	if err := d.Approve(20); err != nil || d.Status != EXPENSE_DOCUMENT_STATUS_APPROVED || d.ReviewedByUid != 20 || d.ReviewedUnixTime == 0 {
+		t.Fatalf("approve failed: %v", err)
+	}
+	if err := d.Resubmit(10); !errors.Is(err, ErrExpenseDocumentInvalidTransition) {
+		t.Fatalf("approved document should not resubmit, got %v", err)
+	}
+}
+
+func TestExpenseDocumentRejectRequiresReasonAndVoidIsTerminal(t *testing.T) {
+	d := &ExpenseDocument{Status: EXPENSE_DOCUMENT_STATUS_SUBMITTED}
+	if err := d.Reject(" "); !errors.Is(err, ErrExpenseDocumentRejectReasonRequired) {
+		t.Fatalf("expected required reason, got %v", err)
+	}
+	if err := d.Void(9); err != nil || d.Status != EXPENSE_DOCUMENT_STATUS_VOIDED {
+		t.Fatalf("void failed: %v", err)
+	}
+	if err := d.Resubmit(9); !errors.Is(err, ErrExpenseDocumentInvalidTransition) {
+		t.Fatalf("voided document should be terminal, got %v", err)
+	}
+}
