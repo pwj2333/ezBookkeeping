@@ -40,6 +40,9 @@ type EnterpriseScopeCarrier interface {
 // GetEnterpriseScopeFromContext extracts scope without requiring every core.Context
 // implementation to carry enterprise state (CLI and background jobs remain unchanged).
 func GetEnterpriseScopeFromContext(c Context) EnterpriseScope {
+	if c == nil {
+		return EnterpriseScope{}
+	}
 	if carrier, ok := c.(EnterpriseScopeCarrier); ok {
 		return carrier.GetEnterpriseScope()
 	}
