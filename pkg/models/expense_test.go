@@ -1,6 +1,56 @@
 package models
 
-import "testing"
+import (
+	"errors"
+	"testing"
+)
+
+func TestExpenseDocumentOptimisticUpdate(t *testing.T) {
+	document := &ExpenseDocument{Status: EXPENSE_DOCUMENT_STATUS_DRAFT, Version: 1, TotalAmount: 100}
+	if err := document.UpdateWithVersion(1, 42, func(d *ExpenseDocument) error {
+		d.TotalAmount = 200
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if document.Version != 2 || document.TotalAmount != 200 || document.UpdatedByUid != 42 {
+		t.Fatalf("unexpected update: version=%d total=%d updater=%d", document.Version, document.TotalAmount, document.UpdatedByUid)
+	}
+}
+
+func TestExpenseDocumentRejectsStaleVersionWithoutOverwrite(t *testing.T) {
+	document := &ExpenseDocument{Status: EXPENSE_DOCUMENT_STATUS_DRAFT, Version: 2, TotalAmount: 100, UpdatedByUid: 7}
+	err := document.UpdateWithVersion(1, 42, func(d *ExpenseDocument) error {
+		d.TotalAmount = 999
+		return nil
+	})
+	if !errors.Is(err, ErrExpenseDocumentVersionConflict) {
+		t.Fatalf("expected version conflict, got %v", err)
+	}
+	if document.TotalAmount != 100 || document.Version != 2 || document.UpdatedByUid != 7 {
+		t.Fatal("stale update overwrote document")
+	}
+}
+
+func TestExpenseDocumentStatusChangeImmediatelyStopsEditing(t *testing.T) {
+	document := &ExpenseDocument{Status: EXPENSE_DOCUMENT_STATUS_DRAFT, Version: 1}
+	if err := document.UpdateWithVersion(1, 10, func(d *ExpenseDocument) error {
+		d.Status = EXPENSE_DOCUMENT_STATUS_SUBMITTED
+		d.SubmittedByUid = 10
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if document.CanEdit() {
+		t.Fatal("submitted document must not be editable")
+	}
+	if err := document.UpdateWithVersion(2, 11, func(d *ExpenseDocument) error {
+		d.TotalAmount = 1
+		return nil
+	}); !errors.Is(err, ErrExpenseDocumentNotEditable) {
+		t.Fatalf("expected not editable error, got %v", err)
+	}
+}
 
 func TestExpenseDetailCalculatesIntegerAmounts(t *testing.T) {
 	detail := &ExpenseDetail{Quantity: 3, UnitPrice: 1250, TaxRateBps: 1300}

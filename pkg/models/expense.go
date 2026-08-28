@@ -5,6 +5,11 @@ import (
 	"math"
 )
 
+var (
+	ErrExpenseDocumentVersionConflict = errors.New("expense document version conflict")
+	ErrExpenseDocumentNotEditable     = errors.New("expense document is not editable")
+)
+
 // ExpenseDocumentStatus describes the workflow state of an expense document.
 type ExpenseDocumentStatus byte
 
@@ -25,6 +30,10 @@ type ExpenseDocument struct {
 	BookId            int64                 `xorm:"UNIQUE(UQE_expense_document_book_no_deleted) INDEX NOT NULL"`
 	DocumentNo        string                `xorm:"UNIQUE(UQE_expense_document_book_no_deleted) VARCHAR(64) NOT NULL"`
 	ApplicantUid      int64                 `xorm:"INDEX NOT NULL"`
+	CreatedByUid      int64                 `xorm:"INDEX NOT NULL"`
+	UpdatedByUid      int64                 `xorm:"INDEX NOT NULL"`
+	SubmittedByUid    int64                 `xorm:"INDEX NOT NULL"`
+	ReviewedByUid     int64                 `xorm:"INDEX NOT NULL"`
 	DepartmentId      int64                 `xorm:"INDEX NOT NULL"`
 	ProjectId         int64                 `xorm:"INDEX NOT NULL"`
 	ExpenseDate       int64                 `xorm:"INDEX NOT NULL"`
@@ -35,6 +44,34 @@ type ExpenseDocument struct {
 	UpdatedUnixTime   int64
 	Deleted           bool `xorm:"UNIQUE(UQE_expense_document_book_no_deleted) INDEX NOT NULL"`
 	DeletedUnixTime   int64
+}
+
+// UpdateWithVersion applies an edit only when expectedVersion matches the
+// current version. The version is incremented on success, allowing API
+// callers to reject stale concurrent edits without overwriting newer data.
+func (d *ExpenseDocument) UpdateWithVersion(expectedVersion, actorUid int64, mutate func(*ExpenseDocument) error) error {
+	if d == nil {
+		return ErrExpenseDocumentNotEditable
+	}
+	if expectedVersion != d.Version {
+		return ErrExpenseDocumentVersionConflict
+	}
+	if !d.CanEdit() {
+		return ErrExpenseDocumentNotEditable
+	}
+	if mutate == nil {
+		return errors.New("expense document mutation is nil")
+	}
+	// Keep the operation atomic from the caller's perspective if validation
+	// inside mutate fails after changing fields.
+	previous := *d
+	if err := mutate(d); err != nil {
+		*d = previous
+		return err
+	}
+	d.Version++
+	d.UpdatedByUid = actorUid
+	return nil
 }
 
 // CanEdit reports whether line items and header fields may be changed.
