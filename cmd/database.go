@@ -53,6 +53,14 @@ func updateAllDatabaseTablesStructure(c *core.CliContext) error {
 
 	log.BootInfof(c, "[database.updateAllDatabaseTablesStructure] user table maintained successfully")
 
+	err = datastore.Container.UserStore.SyncStructs(new(models.Enterprise), new(models.Book), new(models.EnterpriseMember))
+
+	if err != nil {
+		return err
+	}
+
+	log.BootInfof(c, "[database.updateAllDatabaseTablesStructure] enterprise tables maintained successfully")
+
 	err = datastore.Container.UserStore.SyncStructs(new(models.TwoFactor))
 
 	if err != nil {
