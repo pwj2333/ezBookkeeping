@@ -44,7 +44,7 @@ func migrateLegacyDatabase(c *core.CliContext) error {
 	}
 	result, err := migration.MigrateSQLite(config.DatabaseConfig.DatabasePath, migration.Options{BackupDir: c.String("backup-dir"), ErrorReportPath: c.String("error-report")})
 	if result != nil {
-		log.CliInfof(c, "[database.migrateLegacyDatabase] backup=%s users=%d accounts=%d categories=%d transactions=%d errors=%d", result.BackupPath, result.UsersMigrated, result.AccountsMigrated, result.CategoriesMigrated, result.TransactionsMigrated, len(result.Errors))
+		log.CliInfof(c, "[database.migrateLegacyDatabase] batch=%s source_version=%d target_version=%s backup=%s users=%d accounts=%d categories=%d transactions=%d errors=%d", result.BatchID, result.SourceDatabaseVersion, result.TargetDatabaseVersion, result.BackupPath, result.UsersMigrated, result.AccountsMigrated, result.CategoriesMigrated, result.TransactionsMigrated, len(result.Errors))
 	}
 	return err
 }

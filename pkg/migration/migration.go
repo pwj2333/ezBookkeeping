@@ -2,6 +2,8 @@
 package migration
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,6 +25,8 @@ type Options struct {
 	ErrorReportPath string
 }
 
+const migrationTargetVersion = "enterprise-accounting-v1"
+
 // RowError identifies a source row that could not be migrated.
 type RowError struct {
 	SourceTable string `json:"sourceTable"`
@@ -32,13 +36,16 @@ type RowError struct {
 
 // Result summarizes a migration run. Counts only include rows created by this run.
 type Result struct {
-	BackupPath           string     `json:"backupPath"`
-	ErrorReportPath      string     `json:"errorReportPath,omitempty"`
-	UsersMigrated        int        `json:"usersMigrated"`
-	AccountsMigrated     int        `json:"accountsMigrated"`
-	CategoriesMigrated   int        `json:"categoriesMigrated"`
-	TransactionsMigrated int        `json:"transactionsMigrated"`
-	Errors               []RowError `json:"errors,omitempty"`
+	BackupPath            string     `json:"backupPath"`
+	ErrorReportPath       string     `json:"errorReportPath,omitempty"`
+	SourceDatabaseVersion int64      `json:"sourceDatabaseVersion"`
+	TargetDatabaseVersion string     `json:"targetDatabaseVersion"`
+	BatchID               string     `json:"batchId"`
+	UsersMigrated         int        `json:"usersMigrated"`
+	AccountsMigrated      int        `json:"accountsMigrated"`
+	CategoriesMigrated    int        `json:"categoriesMigrated"`
+	TransactionsMigrated  int        `json:"transactionsMigrated"`
+	Errors                []RowError `json:"errors,omitempty"`
 }
 
 type marker struct {
@@ -48,6 +55,17 @@ type marker struct {
 }
 
 func (marker) TableName() string { return "migration_marker" }
+
+type migrationRun struct {
+	BatchID               string `xorm:"pk VARCHAR(64)"`
+	SourceDatabaseVersion int64  `xorm:"NOT NULL"`
+	TargetDatabaseVersion string `xorm:"VARCHAR(64) NOT NULL"`
+	Status                string `xorm:"VARCHAR(16) NOT NULL"`
+	StartedUnixTime       int64  `xorm:"NOT NULL"`
+	FinishedUnixTime      int64  `xorm:"NOT NULL"`
+}
+
+func (migrationRun) TableName() string { return "migration_run" }
 
 // MigrateSQLite migrates the legacy per-user data in path. A backup is created
 // before the database is opened; all data changes then run in one transaction.
@@ -62,18 +80,32 @@ func MigrateSQLite(path string, options Options) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	result := &Result{BackupPath: backupPath}
+	result := &Result{BackupPath: backupPath, TargetDatabaseVersion: migrationTargetVersion}
 
 	engine, err := xorm.NewEngine("sqlite3", path)
 	if err != nil {
 		return result, err
 	}
 	defer engine.Close()
-	if err = engine.Sync2(new(models.Enterprise), new(models.Book), new(models.EnterpriseMember), new(models.AccountingSubject), new(models.Voucher), new(models.VoucherLine)); err != nil {
+	if err = engine.Sync2(new(models.Enterprise), new(models.Book), new(models.EnterpriseMember), new(models.AccountingSubject), new(models.Voucher), new(models.VoucherLine), new(migrationRun)); err != nil {
 		return result, fmt.Errorf("sync migration tables: %w", err)
 	}
 	if _, err = engine.Exec(`CREATE TABLE IF NOT EXISTS migration_marker (source_table VARCHAR(32) NOT NULL, source_id INTEGER NOT NULL, target_id INTEGER NOT NULL, PRIMARY KEY (source_table, source_id))`); err != nil {
 		return result, fmt.Errorf("create migration marker table: %w", err)
+	}
+	sourceVersion, err := sqliteUserVersion(engine)
+	if err != nil {
+		return result, fmt.Errorf("read sqlite user version: %w", err)
+	}
+	result.SourceDatabaseVersion = sourceVersion
+	batchID, err := newBatchID()
+	if err != nil {
+		return result, fmt.Errorf("generate migration batch id: %w", err)
+	}
+	result.BatchID = batchID
+	started := time.Now().UTC().Unix()
+	if _, err = engine.Insert(&migrationRun{BatchID: batchID, SourceDatabaseVersion: sourceVersion, TargetDatabaseVersion: migrationTargetVersion, Status: "started", StartedUnixTime: started}); err != nil {
+		return result, fmt.Errorf("record migration run: %w", err)
 	}
 
 	sess := engine.NewSession()
@@ -83,14 +115,46 @@ func MigrateSQLite(path string, options Options) (*Result, error) {
 	}
 	if err = migrateRows(sess, result); err != nil {
 		_ = sess.Rollback()
+		finishMigrationRun(engine, batchID, "failed")
 		result.ErrorReportPath = writeErrorReport(result, options.ErrorReportPath, backupPath)
 		return result, err
 	}
 	if err = sess.Commit(); err != nil {
+		finishMigrationRun(engine, batchID, "failed")
 		result.ErrorReportPath = writeErrorReport(result, options.ErrorReportPath, backupPath)
 		return result, err
 	}
+	finishMigrationRun(engine, batchID, "completed")
 	return result, nil
+}
+
+func sqliteUserVersion(engine *xorm.Engine) (int64, error) {
+	sess := engine.NewSession()
+	defer sess.Close()
+	rows, err := sess.SQL("PRAGMA user_version").QueryString()
+	if err != nil {
+		return 0, err
+	}
+	if len(rows) != 1 {
+		return 0, fmt.Errorf("expected one user_version row, got %d", len(rows))
+	}
+	version, err := strconv.ParseInt(rows[0]["user_version"], 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("parse user_version: %w", err)
+	}
+	return version, nil
+}
+
+func newBatchID() (string, error) {
+	bytes := make([]byte, 16)
+	if _, err := rand.Read(bytes); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(bytes), nil
+}
+
+func finishMigrationRun(engine *xorm.Engine, batchID, status string) {
+	_, _ = engine.Exec("UPDATE migration_run SET status = ?, finished_unix_time = ? WHERE batch_id = ?", status, time.Now().UTC().Unix(), batchID)
 }
 
 func migrateRows(sess *xorm.Session, result *Result) error {
