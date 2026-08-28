@@ -19,6 +19,8 @@ export function createEnterpriseContext() {
         if (!enterprises.value.some(item => item.id === currentEnterpriseId.value)) {
             currentEnterpriseId.value = null;
             currentBookId.value = null;
+        } else if (!books.value.some(book => book.id === currentBookId.value)) {
+            currentBookId.value = books.value[0]?.id ?? null;
         }
     }
 
