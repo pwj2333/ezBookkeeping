@@ -45,6 +45,7 @@ import AppCloudSyncSettingPage from '@/views/desktop/app/AppCloudSyncSettingPage
 import AppBrowserCacheSettingPage from '@/views/desktop/app/AppBrowserCacheSettingPage.vue';
 
 import ExchangeRatesListPage from '@/views/desktop/exchangerates/ListPage.vue';
+import EnterprisePage from '@/views/enterprise/EnterprisePage.vue';
 
 function checkLogin(): NavigationGuardReturn {
     if (!isUserLogined()) {
@@ -311,6 +312,13 @@ const router = createRouter({
             path: '/unlock',
             component: UnlockPage,
             beforeEnter: checkLocked
+        },
+        {
+            path: '/enterprise/:section',
+            component: EnterprisePage,
+            beforeEnter: checkLogin,
+            props: true,
+            meta: { title: 'Enterprise' }
         }
     ],
 })

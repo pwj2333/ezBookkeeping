@@ -28,6 +28,10 @@
                 <f7-icon f7="gear_alt"></f7-icon>
                 <span class="tabbar-label">{{ tt('Settings') }}</span>
             </f7-link>
+            <f7-link class="link" href="/enterprise/workbench" v-if="enterpriseStore.can('enterprise:read')">
+                <f7-icon f7="building_2"></f7-icon>
+                <span class="tabbar-label">Enterprise</span>
+            </f7-link>
         </f7-toolbar>
 
         <f7-popover class="template-popover-menu" target-el="#homepage-add-button"
@@ -80,6 +84,7 @@ import { useAccountsStore } from '@/stores/account.ts';
 import { useTransactionCategoriesStore } from '@/stores/transactionCategory.ts';
 import { useTransactionTemplatesStore } from '@/stores/transactionTemplate.ts';
 import { useOverviewStore } from '@/stores/overview.ts';
+import { useEnterpriseStore } from '@/stores/enterprise.ts';
 
 import { type MobileOverviewLayout, OverviewWidgetDataRequirement } from '@/core/overview_layout.ts';
 import { TemplateType } from '@/core/template.ts';
@@ -119,6 +124,7 @@ const accountsStore = useAccountsStore();
 const transactionCategoriesStore = useTransactionCategoriesStore();
 const transactionTemplatesStore = useTransactionTemplatesStore();
 const overviewStore = useOverviewStore();
+const enterpriseStore = useEnterpriseStore();
 
 const aiImageRecognitionSheet = useTemplateRef<AIImageRecognitionSheetType>('aiImageRecognitionSheet');
 

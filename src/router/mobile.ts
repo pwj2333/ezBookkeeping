@@ -50,6 +50,7 @@ import TagListPage from '@/views/mobile/tags/ListPage.vue';
 import TagGroupListPage from '@/views/mobile/tags/GroupListPage.vue';
 
 import TemplateListPage from '@/views/mobile/templates/ListPage.vue';
+import EnterprisePage from '@/views/enterprise/EnterprisePage.vue';
 
 function asyncResolve(component: unknown): (ctx: Router.RouteCallbackCtx) => void {
     return function({ resolve }: { resolve: ({ component }: { component: unknown }) => void }): void {
@@ -157,6 +158,11 @@ const routes: Router.RouteParameters[] = [
         options: {
             animate: false,
         }
+    },
+    {
+        path: '/enterprise/:section',
+        async: asyncResolve(EnterprisePage),
+        beforeEnter: [checkLogin]
     },
     {
         path: '/transaction/list',
