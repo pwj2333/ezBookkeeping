@@ -58,6 +58,15 @@ func (d *ExpenseDocument) ValidateTotal(details []*ExpenseDetail) error {
 		if detail == nil {
 			return errors.New("expense detail is nil")
 		}
+		if d.EnterpriseId > 0 && detail.EnterpriseId != d.EnterpriseId {
+			return errors.New("expense detail enterprise scope mismatch")
+		}
+		if d.BookId > 0 && detail.BookId != d.BookId {
+			return errors.New("expense detail book scope mismatch")
+		}
+		if d.ExpenseDocumentId > 0 && detail.ExpenseDocumentId > 0 && detail.ExpenseDocumentId != d.ExpenseDocumentId {
+			return errors.New("expense detail document mismatch")
+		}
 		_, _, gross, err := detail.CalculateAmounts()
 		if err != nil {
 			return err
@@ -160,4 +169,20 @@ type ExpenseItemTemplate struct {
 	CreatedUnixTime       int64
 	UpdatedUnixTime       int64
 	DeletedUnixTime       int64
+}
+
+// CanUse reports whether a template is visible to a user in the selected
+// enterprise/book scope. Enterprise templates are shared; private templates
+// are restricted to their owner.
+func (t *ExpenseItemTemplate) CanUse(uid, enterpriseID, bookID int64) bool {
+	if t == nil || t.Deleted || uid <= 0 || enterpriseID <= 0 || bookID <= 0 {
+		return false
+	}
+	if t.EnterpriseId != enterpriseID || t.BookId != bookID {
+		return false
+	}
+	if t.Visibility == EXPENSE_TEMPLATE_VISIBILITY_PRIVATE {
+		return t.OwnerUid == uid
+	}
+	return t.Visibility == EXPENSE_TEMPLATE_VISIBILITY_ENTERPRISE
 }

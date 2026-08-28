@@ -50,3 +50,30 @@ func TestExpenseDocumentValidatesDetailTotal(t *testing.T) {
 		t.Fatal("mismatched detail total should be rejected")
 	}
 }
+
+func TestExpenseDocumentRejectsCrossScopeDetails(t *testing.T) {
+	document := &ExpenseDocument{EnterpriseId: 10, BookId: 20, Status: EXPENSE_DOCUMENT_STATUS_DRAFT, TotalAmount: 1}
+	detail := &ExpenseDetail{EnterpriseId: 11, BookId: 20, Quantity: 1, UnitPrice: 1}
+	if err := document.ValidateTotal([]*ExpenseDetail{detail}); err == nil {
+		t.Fatal("cross-enterprise detail should be rejected")
+	}
+	detail.EnterpriseId, detail.BookId = 10, 21
+	if err := document.ValidateTotal([]*ExpenseDetail{detail}); err == nil {
+		t.Fatal("cross-book detail should be rejected")
+	}
+}
+
+func TestExpenseItemTemplateVisibility(t *testing.T) {
+	template := &ExpenseItemTemplate{EnterpriseId: 1, BookId: 2, OwnerUid: 7, Visibility: EXPENSE_TEMPLATE_VISIBILITY_PRIVATE}
+	if !template.CanUse(7, 1, 2) || template.CanUse(8, 1, 2) || template.CanUse(7, 9, 2) {
+		t.Fatal("private template visibility check failed")
+	}
+	template.Visibility = EXPENSE_TEMPLATE_VISIBILITY_ENTERPRISE
+	if !template.CanUse(8, 1, 2) {
+		t.Fatal("enterprise template should be shared")
+	}
+	template.Deleted = true
+	if template.CanUse(8, 1, 2) {
+		t.Fatal("deleted template must not be usable")
+	}
+}
