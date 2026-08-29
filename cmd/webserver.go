@@ -389,6 +389,29 @@ func startWebServer(c *core.CliContext) error {
 				apiV1Route.GET("/data/export.tsv", bindTsv(api.DataManagements.ExportDataToEzbookkeepingTSVHandler, config))
 			}
 
+			// Enterprise context
+			apiV1Route.GET("/enterprises/context.json", bindApi(api.EnterpriseContexts.ContextHandler, config))
+			apiV1Route.GET("/enterprise-members/list.json", bindApi(api.EnterpriseMembers.ListHandler, config))
+			apiV1Route.POST("/enterprise-members/add.json", bindApi(api.EnterpriseMembers.AddHandler, config))
+			apiV1Route.POST("/enterprise-members/update.json", bindApi(api.EnterpriseMembers.UpdateHandler, config))
+			apiV1Route.POST("/enterprise-members/remove.json", bindApi(api.EnterpriseMembers.RemoveHandler, config))
+			apiV1Route.POST("/expenses/add.json", bindApi(api.Expenses.CreateHandler, config))
+			apiV1Route.POST("/expenses/update.json", bindApi(api.Expenses.UpdateHandler, config))
+			apiV1Route.GET("/expenses/get.json", bindApi(api.Expenses.GetHandler, config))
+			apiV1Route.GET("/expenses/list.json", bindApi(api.Expenses.ListHandler, config))
+			apiV1Route.POST("/expenses/submit.json", bindApi(api.Expenses.SubmitHandler, config))
+			apiV1Route.POST("/expenses/approve.json", bindApi(api.Expenses.ApproveHandler, config))
+			apiV1Route.POST("/expenses/reject.json", bindApi(api.Expenses.RejectHandler, config))
+			apiV1Route.POST("/expenses/void.json", bindApi(api.Expenses.VoidHandler, config))
+			apiV1Route.POST("/expense-templates/add.json", bindApi(api.ExpenseTemplates.CreateHandler, config))
+			apiV1Route.POST("/expense-templates/update.json", bindApi(api.ExpenseTemplates.UpdateHandler, config))
+			apiV1Route.POST("/expense-templates/delete.json", bindApi(api.ExpenseTemplates.DeleteHandler, config))
+			apiV1Route.GET("/expense-templates/list.json", bindApi(api.ExpenseTemplates.ListHandler, config))
+
+			// Enterprise reports (scope and membership are validated by the handlers)
+			apiV1Route.GET("/reports/query.json", bindApi(api.Reports.ReportQueryHandler, config))
+			apiV1Route.GET("/reports/export.csv", bindCsv(api.Reports.ReportExportCSVHandler, config))
+
 			// Accounts
 			apiV1Route.GET("/accounts/list.json", bindApi(api.Accounts.AccountListHandler, config))
 			apiV1Route.GET("/accounts/get.json", bindApi(api.Accounts.AccountGetHandler, config))

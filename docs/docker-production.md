@@ -7,10 +7,16 @@
 ```sh
 mkdir -p /opt/ezbookkeeping/{data,log,storage}
 chown -R 1000:1000 /opt/ezbookkeeping
+export EBK_SECURITY_SECRET_KEY="$(openssl rand -hex 32)"
+export EBK_HTTP_PORT=8100
 docker compose up -d --build
 ```
 
 容器固定监听 `8080`；对外端口按需在 compose 的 `ports` 中映射。生产配置应挂载自定义 `ezbookkeeping.ini`，并设置非空随机 `secret_key`，不要使用仓库内空值配置。
+
+compose 使用必填变量 `EBK_SECURITY_SECRET_KEY` 注入密钥；未设置时 `docker compose config` 和启动都会失败。可用 `docker compose config` 先检查展开后的配置。
+
+compose 默认将宿主机 `/opt/ezbookkeeping/data`、`/opt/ezbookkeeping/log`、`/opt/ezbookkeeping/storage` 挂载到容器；如需改目录，设置 `EBK_DATA_DIR`、`EBK_LOG_DIR`、`EBK_STORAGE_DIR`。
 
 ## 备份
 

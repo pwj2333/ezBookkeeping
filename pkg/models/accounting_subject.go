@@ -17,6 +17,19 @@ const (
 	ACCOUNTING_SUBJECT_STATUS_ACTIVE   AccountingSubjectStatus = 1
 )
 
+// SubjectClass identifies whether a subject participates in the income statement.
+type SubjectClass string
+
+const (
+	SUBJECT_CLASS_OTHER   SubjectClass = "other"
+	SUBJECT_CLASS_ASSET   SubjectClass = "asset"
+	SUBJECT_CLASS_LIAB    SubjectClass = "liability"
+	SUBJECT_CLASS_EQUITY  SubjectClass = "equity"
+	SUBJECT_CLASS_COST    SubjectClass = "cost"
+	SUBJECT_CLASS_INCOME  SubjectClass = "income"
+	SUBJECT_CLASS_EXPENSE SubjectClass = "expense"
+)
+
 // AccountingSubject is a chart-of-accounts node scoped to an accounting book.
 // A subject can be posted only when it is a leaf and AllowPosting is true.
 type AccountingSubject struct {
@@ -26,6 +39,7 @@ type AccountingSubject struct {
 	Name            string                  `xorm:"VARCHAR(128) NOT NULL"`
 	ParentSubjectId int64                   `xorm:"INDEX NOT NULL"`
 	Direction       SubjectDirection        `xorm:"TINYINT NOT NULL"`
+	Class           SubjectClass            `xorm:"VARCHAR(16) NOT NULL DEFAULT 'other'"`
 	IsLeaf          bool                    `xorm:"NOT NULL"`
 	AllowPosting    bool                    `xorm:"NOT NULL"`
 	Status          AccountingSubjectStatus `xorm:"TINYINT NOT NULL"`

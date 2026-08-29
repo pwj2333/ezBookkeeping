@@ -15,13 +15,11 @@ export function createEnterpriseContext() {
     const scopeKey = computed(() => currentEnterpriseId.value && currentBookId.value ? `${currentEnterpriseId.value}:${currentBookId.value}` : null);
 
     function setEnterprises(value: EnterpriseInfo[]): void {
-        enterprises.value = value.map(item => ({ ...item, books: item.books.map(book => ({ ...book })) }));
-        if (!enterprises.value.some(item => item.id === currentEnterpriseId.value)) {
-            currentEnterpriseId.value = null;
-            currentBookId.value = null;
-        } else if (!books.value.some(book => book.id === currentBookId.value)) {
-            currentBookId.value = books.value[0]?.id ?? null;
-        }
+        enterprises.value = value.map(item => ({ ...item, books: item.books.map(book => ({ ...book })), permissions: [...(item.permissions ?? [])] }));
+        const selected = enterprises.value.find(item => item.id === currentEnterpriseId.value) ?? enterprises.value[0];
+        currentEnterpriseId.value = selected?.id ?? null;
+        currentBookId.value = selected?.books.some(book => book.id === currentBookId.value) ? currentBookId.value : selected?.books[0]?.id ?? null;
+        setPermissions(selected?.permissions ?? []);
     }
 
     function selectEnterprise(id: string): void {
@@ -29,6 +27,7 @@ export function createEnterpriseContext() {
         if (!enterprise) return;
         currentEnterpriseId.value = enterprise.id;
         currentBookId.value = enterprise.books[0]?.id ?? null;
+        setPermissions(enterprise.permissions ?? []);
     }
 
     function selectBook(id: string): void {

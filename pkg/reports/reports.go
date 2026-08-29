@@ -12,18 +12,18 @@ import (
 // Entry is a posted voucher line projected for reporting. Amounts are minor
 // currency units; Category is an optional server-resolved subject class.
 type Entry struct {
-	EnterpriseID int64
-	BookID       int64
-	Posted       bool
-	Date         time.Time
-	VoucherID    int64
-	SubjectID    int64
-	DepartmentID int64
-	ProjectID    int64
-	Description  string
-	Category     string
-	Debit        int64
-	Credit       int64
+	EnterpriseID int64     `json:"enterprise_id"`
+	BookID       int64     `json:"book_id"`
+	Posted       bool      `json:"posted"`
+	Date         time.Time `json:"date"`
+	VoucherID    int64     `json:"voucher_id"`
+	SubjectID    int64     `json:"subject_id"`
+	DepartmentID int64     `json:"department_id"`
+	ProjectID    int64     `json:"project_id"`
+	Description  string    `json:"description"`
+	Category     string    `json:"category"`
+	Debit        int64     `json:"debit"`
+	Credit       int64     `json:"credit"`
 }
 
 type Scope struct {
@@ -58,9 +58,20 @@ func Filter(entries []Entry, scope Scope) []Entry {
 	return result
 }
 
-type SubjectBalance struct{ SubjectID, Debit, Credit, Balance int64 }
-type DimensionTotal struct{ DimensionID, Amount int64 }
-type IncomeExpense struct{ Income, Expense int64 }
+type SubjectBalance struct {
+	SubjectID int64 `json:"subject_id"`
+	Debit     int64 `json:"debit"`
+	Credit    int64 `json:"credit"`
+	Balance   int64 `json:"balance"`
+}
+type DimensionTotal struct {
+	DimensionID int64 `json:"dimension_id"`
+	Amount      int64 `json:"amount"`
+}
+type IncomeExpense struct {
+	Income  int64 `json:"income"`
+	Expense int64 `json:"expense"`
+}
 
 func SubjectBalances(entries []Entry, scope Scope) []SubjectBalance {
 	bySubject := make(map[int64]*SubjectBalance)

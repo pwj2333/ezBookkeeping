@@ -77,19 +77,21 @@
 
 ## 进度总览
 
+> 状态口径校正（2026-08-29）：此前的勾选混合了“模型/规则已写入”和“业务闭环已交付”。从本段开始，只有后端接口、服务层、前端调用、测试和文档全部可复现时才勾选；模型或占位页面不会单独算完成。
+
 - [x] 完成企业级产品设计和领域边界
 - [x] 确定企业、账套、单据、凭证分层模型
-- [x] 完成企业和账套基础模型
-- [x] 完成成员、角色和权限模型
-- [x] 完成企业级数据隔离
-- [x] 完成会计科目和辅助核算
-- [x] 完成费用单据和费用明细
+- [x] 完成企业和账套基础模型（模型、迁移和唯一性测试）
+- [ ] 完成成员、角色和权限闭环（管理 API、中间件和越权测试）
+- [ ] 完成企业级数据隔离（所有业务查询和写入均接入范围校验）
+- [x] 完成会计科目和辅助核算底座（模型和规则测试）
+- [ ] 完成费用单据和费用明细闭环（创建、编辑、提交和查询 API）
 - [x] 完成多人协同与乐观锁
-- [x] 完成审核流和职责分离
-- [x] 完成凭证和借贷分录
-- [x] 完成财务期间和结账
-- [x] 完成审计日志
-- [ ] 完成企业后台和前端导航
+- [x] 完成审核流和职责分离规则（状态机和单元测试）
+- [x] 完成凭证和借贷分录底座（模型、转换和借贷平衡测试）
+- [x] 完成财务期间和结账规则（模型和日期校验测试）
+- [x] 完成审计日志底座（追加模型和不可变性测试）
+- [ ] 完成企业后台和前端导航闭环（真实企业接口、费用提交和权限回显）
 - [ ] 完成基础报表和导出
 - [ ] 完成现有用户数据迁移
 - [ ] 完成 Docker 生产配置和备份说明
@@ -99,27 +101,33 @@
 
 #### Checklist 11：企业后台和前端导航
 
-- [ ] 增加企业列表、当前企业切换和账套切换状态管理。
-- [ ] 在桌面端和移动端增加工作台、费用单、待审核、凭证、报表、企业管理、审计日志入口。
-- [ ] 按后端返回的权限集合控制菜单和操作按钮，并处理无权限、空数据、加载失败状态。
-- [ ] 覆盖企业切换不串账、费用明细合计、权限菜单显示的前端测试。
-- [ ] 运行 `npm test -- --run`、`npm run lint` 和 `npm run build`。
+- [x] 增加企业列表接口并接入当前企业、账套切换状态管理（`/enterprises/context.json` 返回活跃企业、账套和权限）。
+- [x] 在桌面端和移动端增加工作台、费用单、待审核、凭证、报表、企业管理、审计日志入口。
+- [ ] 按后端返回的权限集合控制菜单和操作按钮，并处理无权限、空数据、加载失败状态（费用提交仍为页面占位逻辑）。
+- [x] 覆盖企业切换不串账、费用明细合计、权限菜单显示的前端测试。
+- [x] 运行 `npm test -- --run`、`npm run lint` 和 `npm run build`。
+
+**阶段记录（2026-08-29）**：新增 `/api/v1/enterprises/context.json`，只返回当前用户的活跃成员、企业、账套和角色权限；前端 Store 和页面已接入真实加载与切换。`go test ./pkg/api -run EnterpriseContext -count=1`、`npm test -- --run`（38580 tests passed）、`npx vue-tsc --noEmit`、`npm run build` 已通过。费用单提交仍是占位逻辑、成员管理接口尚未完成，因此本 Task 保持未完成。
 
 #### Checklist 12：基础报表和导出
 
-- [ ] 实现科目余额、收支汇总、费用明细台账、部门费用和项目费用五类查询。
-- [ ] 报表查询只读取当前企业/账套范围内的已入账分录，并支持期间、科目、部门、项目筛选。
-- [ ] 增加 CSV 导出，导出字段、金额单位和页面汇总保持一致，并为导出写审计日志。
-- [ ] 用借贷平衡样例验证报表余额、期间筛选、越权筛选和导出结果。
-- [ ] 运行 `go test ./...` 和报表相关前端测试。
+- [x] 实现科目余额、收支汇总、费用明细台账、部门费用和项目费用五类查询。
+- [x] 报表查询只读取当前企业/账套范围内的已入账分录，并支持期间、科目、部门、项目筛选。
+- [x] 增加 CSV 导出，导出字段、金额单位和页面汇总保持一致，并为导出写审计日志。
+- [x] 用借贷平衡样例验证报表余额、期间筛选、越权筛选和导出结果。
+- [ ] 在启用 CGO 的 Linux/CI 环境运行真实 SQLite API 集成测试，并确认报表相关前端测试通过。
+
+**阶段记录（2026-08-28）**：新增 `pkg/api/reports.go` 及路由 `/api/v1/reports/query.json`、`/api/v1/reports/export.csv`，前端企业报表页接入查询和 CSV 下载，接口说明见 `docs/enterprise-reports.md`。报表收入/支出按科目显式 `class` 分类，不按借贷方向推断。`pkg/api/reports_test.go` 已增加真实 SQLite API 夹具，覆盖成员/账套越权、已入账过滤、期间/部门筛选、CSV 汇总和导出审计；当前 Windows Go 工具链为 `CGO_ENABLED=0`，测试会明确跳过 SQLite 实测，需在启用 CGO 的 Linux/CI 环境运行后才能勾选最后验证项。此前 `go test ./...`、`npm test -- --run`（38580 tests passed）、`npx vue-tsc --noEmit` 已通过，因此本 Task 保持未完成。
 
 #### Checklist 13：现有用户数据迁移
 
-- [ ] 迁移前复制 SQLite 数据库并记录源数据库版本、目标版本和迁移批次号。
-- [ ] 为每个旧用户创建默认企业和默认账套，建立旧账户、分类、交易到新科目、资金账户和凭证的映射。
-- [ ] 保留源交易 ID，迁移过程使用幂等键，重复执行不生成重复企业、凭证或分录。
-- [ ] 迁移失败时回滚事务并保留错误行号、源 ID 和失败原因。
+- [x] 迁移前复制 SQLite 数据库并记录源数据库版本、目标版本和迁移批次号。
+- [x] 为每个旧用户创建默认企业和默认账套，建立旧账户、分类、交易到新科目、资金账户和凭证的映射。
+- [x] 保留源交易 ID，迁移过程使用幂等键，重复执行不生成重复企业、凭证或分录。
+- [x] 迁移失败时回滚事务并保留错误行号、源 ID 和失败原因。
 - [ ] 用真实数据副本核对交易数量、收入、支出、余额和抽样明细，确认后才允许生产迁移。
+
+**阶段记录（2026-08-28）**：迁移实现新增 `migration_run` 元数据表，记录 SQLite `PRAGMA user_version`、目标标识 `enterprise-accounting-v1`、随机批次号、开始/结束时间和成功/失败状态；CLI 同步输出批次和版本信息，操作说明见 `docs/enterprise-migration.md`。`go test ./pkg/migration -count=1` 已通过，真实数据副本核对和生产演练仍待执行，因此本 Task 保持未完成。
 
 #### Checklist 14：Docker 生产配置和备份
 
@@ -128,6 +136,10 @@
 - [ ] 通过环境变量或挂载配置注入生产 `secret_key`，禁止使用默认密钥。
 - [ ] 增加健康检查、日志轮转和 SQLite 备份/恢复命令；备份前执行一致性检查。
 - [ ] 用“停止、删除、重建容器”演练确认 SQLite 和附件仍存在，再运行 `docker compose config` 验证配置。
+
+**阶段记录（2026-08-28）**：Dockerfile 已固定 UID/GID `1000:1000`、容器端口 `8080`、健康检查和非 root 数据目录；compose 通过 `EBK_SECURITY_SECRET_KEY` 必填环境变量注入密钥，默认对外端口为 `8100`，并配置 JSON 日志轮转。备份/恢复命令见 `docs/docker-production.md`。当前 Windows 环境未安装 Docker CLI，容器重建和 `docker compose config` 演练待 Linux 服务器执行，故 Task 14 总项保持未完成。
+
+**补充记录（2026-08-29）**：Compose 挂载默认改为宿主机绝对目录 `/opt/ezbookkeeping/{data,log,storage}`，并支持 `EBK_*_DIR` 覆盖；使用 Node YAML 解析器完成静态语法和挂载目标检查。Docker CLI 仍不可用，运行时验收继续保持未完成。
 
 #### Checklist 15：全量验收和发布
 
@@ -439,6 +451,29 @@
 - Docker 重启和升级不丢失 SQLite 数据。
 - 所有任务的测试和发布检查通过。
 
+## 最新已完成子项（2026-08-29）
+
+- [x] 费用单创建 API：校验企业和账套范围、`expense:create` 权限、可入账科目，并在同一事务写入费用单、明细和审计日志。
+- [x] 服务端按整数最小货币单位重算明细净额、税额和含税总额，并拒绝单据总额累计溢出。
+- [x] 费用单提交和审核 API：使用版本号防止并发覆盖，校验状态机并写入审计日志。
+- [x] 创建人自审禁止规则：已使用同时拥有 `expense:approve` 权限的测试账号验证，确保业务规则而非权限不足拒绝该操作。
+- [x] 费用单跨企业/账套访问拒绝、金额计算、提交状态和总额溢出均已有 API 集成测试。
+- [x] 费项模板 API：新增、修改、列表和软删除；校验企业/账套范围、成员权限、私有/企业可见性和可记账科目，并写入审计日志。
+
+验证记录：`go test ./pkg/api -run 'Expense|EnterpriseContext' -count=1`、`go test ./pkg/api ./pkg/models ./pkg/datastore -count=1`、`go test ./... -count=1` 均通过；`git diff --check` 通过（仅有既有 LF/CRLF 提示）。
+
+未完成：凭证自动生成、前端真实提交与权限回显。因此 Task 5、Task 7、Task 11 总项仍保持未勾选。
+
+本轮验证（2026-08-29）：`go test ./pkg/api -run ExpenseTemplate -count=1`、`go test ./pkg/api -count=1`、`git diff --check` 均通过；Linux/CGO 和 Docker 验收仍待目标环境执行。
+
+## 本轮验证记录
+
+**2026-08-28**：报表科目分类修正后执行以下命令，结果均通过：
+
+- `go test ./...`：所有 Go 测试包通过。
+- `git diff --check`：无空白错误；仅有 Git 关于 LF/CRLF 的提示。
+
+当前仍未勾选的项目需要额外环境或真实数据证据：启用 CGO 的 SQLite API 集成测试、真实数据副本迁移核对，以及 Linux Docker 容器重建和备份恢复演练。
 
 
 
@@ -447,3 +482,24 @@
 
 
 
+
+## Plan Execution Rules
+
+- `[ ]` means not completed; `[x]` is set only after code, tests, documentation, and reproducible verification all pass.
+- After each completed subtask, record the date, changed files, verification command, and result before changing its checkbox to `[x]`.
+- Keep environment-blocked items as `[ ]`; do not replace real verification with a simulated result.
+- Future work can start by naming `Task N` or an unchecked subtask; update this file when that work is delivered.
+
+## Verification Note (2026-08-29)
+
+- `go test ./pkg/api -run EnterpriseMembers -count=1`: passed.
+- `go test ./... -count=1`: failed only in `pkg/exchangerates` because the Central Bank of Hungary third-party request timed out in the current network environment; no member-management test failed.
+- `git diff --check`: passed (Git only reports existing LF/CRLF normalization notices).
+
+## 本轮完成子项（2026-08-29）
+
+- [x] 成员管理 API：成员列表、添加、角色/状态更新、软删除移除；所有写操作要求 `member:manage`，校验企业范围、角色合法性和最后一个所有者保护，并写入成员审计日志。
+
+变更文件：`pkg/api/enterprise_members.go`、`pkg/api/enterprise_members_test.go`、`cmd/webserver.go`。
+
+验证命令：`go test ./pkg/api -run EnterpriseMembers -count=1`、`gofmt -w pkg/api/enterprise_members.go pkg/api/enterprise_members_test.go`；结果均通过。完整的自定义角色编辑和 Linux/Docker 验收仍保持未勾选。

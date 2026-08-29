@@ -24,6 +24,14 @@ type AuditLog struct {
 const (
 	AuditResultSuccess = "success"
 	AuditResultFailure = "failure"
+
+	AuditResourceMember  = "member"
+	AuditResourceRole    = "role"
+	AuditResourceExpense = "expense"
+	AuditResourceVoucher = "voucher"
+	AuditResourcePeriod  = "period"
+	AuditResourceMaster  = "master_data"
+	AuditResourceExport  = "export"
 )
 
 // NewAuditLog creates a normalized event. Audit logs have no update/delete

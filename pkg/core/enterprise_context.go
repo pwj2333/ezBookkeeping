@@ -5,8 +5,8 @@ const webContextEnterpriseScopeFieldKey = "ENTERPRISE_SCOPE"
 // EnterpriseScope identifies the tenant and accounting book selected for a request.
 // A zero ID means that the corresponding scope is not selected.
 type EnterpriseScope struct {
-	EnterpriseId int64
-	BookId       int64
+	EnterpriseId int64 `json:"enterprise_id"`
+	BookId       int64 `json:"book_id"`
 }
 
 // Valid reports whether the scope contains a usable enterprise identifier.

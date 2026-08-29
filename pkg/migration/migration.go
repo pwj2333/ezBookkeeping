@@ -254,7 +254,7 @@ func migrateAccounts(sess *xorm.Session, uid, bookID int64, result *Result) erro
 		if ok, err := sess.Where("book_id = ? AND code = ?", bookID, code).Get(subject); err != nil {
 			return rowFailure(result, "account", account.AccountId, err)
 		} else if !ok {
-			subject = &models.AccountingSubject{BookId: bookID, Code: code, Name: account.Name, Direction: models.SUBJECT_DIRECTION_BOTH, IsLeaf: true, AllowPosting: !account.Deleted, Status: models.ACCOUNTING_SUBJECT_STATUS_ACTIVE, Builtin: false, Deleted: account.Deleted, DeletedUnixTime: account.DeletedUnixTime}
+			subject = &models.AccountingSubject{BookId: bookID, Code: code, Name: account.Name, Direction: models.SUBJECT_DIRECTION_BOTH, Class: models.SUBJECT_CLASS_ASSET, IsLeaf: true, AllowPosting: !account.Deleted, Status: models.ACCOUNTING_SUBJECT_STATUS_ACTIVE, Builtin: false, Deleted: account.Deleted, DeletedUnixTime: account.DeletedUnixTime}
 			if _, err = sess.Insert(subject); err != nil {
 				return rowFailure(result, "account", account.AccountId, err)
 			}
@@ -287,7 +287,11 @@ func migrateCategories(sess *xorm.Session, uid, bookID int64, result *Result) er
 			if category.Type == models.CATEGORY_TYPE_EXPENSE {
 				direction = models.SUBJECT_DIRECTION_DEBIT
 			}
-			subject = &models.AccountingSubject{BookId: bookID, Code: code, Name: category.Name, Direction: direction, IsLeaf: true, AllowPosting: !category.Deleted, Status: models.ACCOUNTING_SUBJECT_STATUS_ACTIVE, Deleted: category.Deleted, DeletedUnixTime: category.DeletedUnixTime}
+			class := models.SUBJECT_CLASS_INCOME
+			if category.Type == models.CATEGORY_TYPE_EXPENSE {
+				class = models.SUBJECT_CLASS_EXPENSE
+			}
+			subject = &models.AccountingSubject{BookId: bookID, Code: code, Name: category.Name, Direction: direction, Class: class, IsLeaf: true, AllowPosting: !category.Deleted, Status: models.ACCOUNTING_SUBJECT_STATUS_ACTIVE, Deleted: category.Deleted, DeletedUnixTime: category.DeletedUnixTime}
 			if _, err = sess.Insert(subject); err != nil {
 				return rowFailure(result, "category", category.CategoryId, err)
 			}

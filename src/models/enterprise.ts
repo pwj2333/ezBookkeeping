@@ -8,6 +8,7 @@ export interface EnterpriseInfo {
     id: string;
     name: string;
     books: EnterpriseBook[];
+    permissions?: string[];
 }
 
 export interface ExpenseDetail {

@@ -980,6 +980,43 @@ export default {
     generateAmapApiInternalProxyUrl: (): string => {
         return `${window.location.origin}${getBasePath()}${BASE_AMAP_API_PROXY_URL_PATH}`;
     },
+    getEnterpriseContext: (): ApiResponsePromise<{
+        enterprises: Array<{
+            id: number,
+            name: string,
+            books: Array<{ id: number, name: string, currency: string }>,
+            permissions: string[]
+        }>
+    }> => {
+        return axios.get<ApiResponse<{
+            enterprises: Array<{
+                id: number,
+                name: string,
+                books: Array<{ id: number, name: string, currency: string }>,
+                permissions: string[]
+            }>
+        }>>('enterprises/context.json');
+    },
+    getEnterpriseReport: (params: { enterprise_id: string, book_id: string, from?: string, to?: string, subject_id?: string, department_id?: string, project_id?: string }): ApiResponsePromise<{
+        scope: { enterpriseId: number, bookId: number },
+        entries: Array<{ date: string, voucher_id: number, subject_id: number, department_id: number, project_id: number, description: string, debit: number, credit: number }>,
+        subject_balances: Array<{ subject_id: number, debit: number, credit: number, balance: number }>,
+        income_expense: { income: number, expense: number },
+        department_totals: Array<{ dimensionID: number, amount: number }>,
+        project_totals: Array<{ dimensionID: number, amount: number }>
+    }> => {
+        return axios.get<ApiResponse<{
+            scope: { enterpriseId: number, bookId: number },
+            entries: Array<{ date: string, voucher_id: number, subject_id: number, department_id: number, project_id: number, description: string, debit: number, credit: number }>,
+            subject_balances: Array<{ subject_id: number, debit: number, credit: number, balance: number }>,
+            income_expense: { income: number, expense: number },
+            department_totals: Array<{ dimensionID: number, amount: number }>,
+            project_totals: Array<{ dimensionID: number, amount: number }>
+        }>>('reports/query.json', { params });
+    },
+    exportEnterpriseReport: (params: { enterprise_id: string, book_id: string, from?: string, to?: string }): Promise<AxiosResponse<Blob>> => {
+        return axios.get<Blob>('reports/export.csv', { params, responseType: 'blob', timeout: DEFAULT_EXPORT_API_TIMEOUT });
+    },
     getInternalAvatarUrlWithToken(avatarUrl: string, disableBrowserCache?: boolean | string): string {
         if (!avatarUrl) {
             return avatarUrl;

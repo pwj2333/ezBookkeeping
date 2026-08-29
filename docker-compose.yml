@@ -6,13 +6,17 @@ services:
     image: ezbookkeeping:local
     container_name: ezbookkeeping
     restart: unless-stopped
+    environment:
+      # Required: never fall back to the development default secret.
+      EBK_SECURITY_SECRET_KEY: ${EBK_SECURITY_SECRET_KEY:?set EBK_SECURITY_SECRET_KEY before starting}
     ports:
-      - "8080:8080"
+      - "${EBK_HTTP_PORT:-8100}:8080"
     volumes:
       # SQLite database (data/ezbookkeeping.db) and application data.
-      - ./data:/ezbookkeeping/data
-      - ./log:/ezbookkeeping/log
-      - ./storage:/ezbookkeeping/storage
+      # Override EBK_DATA_DIR/EBK_LOG_DIR/EBK_STORAGE_DIR for another host path.
+      - ${EBK_DATA_DIR:-/opt/ezbookkeeping/data}:/ezbookkeeping/data
+      - ${EBK_LOG_DIR:-/opt/ezbookkeeping/log}:/ezbookkeeping/log
+      - ${EBK_STORAGE_DIR:-/opt/ezbookkeeping/storage}:/ezbookkeeping/storage
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:8080/healthz.json"]
       interval: 30s
