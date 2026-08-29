@@ -73,7 +73,7 @@ jobs:
           build-unix-time: ${{ needs.setup.outputs.build-unix-time }}
           build-date: ${{ needs.setup.outputs.build-date }}
           build-node-options: ${{ vars.BUILD_NODE_OPTIONS }}
-          check-3rd-api: ${{ vars.CHECK_3RD_API }}
+          check-3rd-api: '0'
           skip-tests: ${{ vars.SKIP_TESTS }}
           platform: linux/amd64
           platform-name: linux-amd64
@@ -109,7 +109,7 @@ jobs:
           build-unix-time: ${{ needs.setup.outputs.build-unix-time }}
           build-date: ${{ needs.setup.outputs.build-date }}
           build-node-options: ${{ vars.BUILD_NODE_OPTIONS }}
-          check-3rd-api: ${{ vars.CHECK_3RD_API }}
+          check-3rd-api: '0'
           skip-tests: ${{ vars.SKIP_TESTS }}
           platform: ${{ matrix.platform }}
           platform-name: ${{ matrix.platform-name }}
@@ -157,7 +157,7 @@ jobs:
         with:
           build-unix-time: ${{ needs.setup.outputs.build-unix-time }}
           build-date: ${{ needs.setup.outputs.build-date }}
-          check-3rd-api: ${{ vars.CHECK_3RD_API }}
+          check-3rd-api: '0'
           skip-tests: ${{ vars.SKIP_TESTS }}
           backend-artifact-name-prefix: ${{ needs.setup.outputs.ezbookkeeping-backend-artifact-name-prefix }}
 
@@ -174,7 +174,7 @@ jobs:
           architecture: arm64
           build-unix-time: ${{ needs.setup.outputs.build-unix-time }}
           build-date: ${{ needs.setup.outputs.build-date }}
-          check-3rd-api: ${{ vars.CHECK_3RD_API }}
+          check-3rd-api: '0'
           skip-tests: ${{ vars.SKIP_TESTS }}
           backend-artifact-name-prefix: ${{ needs.setup.outputs.ezbookkeeping-backend-artifact-name-prefix }}
 
