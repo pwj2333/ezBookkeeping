@@ -181,7 +181,8 @@ export default defineConfig(() => {
                 'firefox128',
                 'safari16.4'
             ],
-            minify: 'terser',
+            // ponytail: keep Rolldown's cross-chunk export bindings intact; terser output misbinds them here.
+            minify: false,
             outDir: BUILD_DIR,
             sourcemap: false,
             assetsInlineLimit: 0,
@@ -215,7 +216,7 @@ export default defineConfig(() => {
                     chunkFileNames: 'js/[name]-[hash].js',
                     entryFileNames: 'js/[name]-[hash].js',
                     codeSplitting: {
-                        includeDependenciesRecursively: true,
+                        includeDependenciesRecursively: false,
                         groups: [
                             {
                                 name:  'leaflet',
