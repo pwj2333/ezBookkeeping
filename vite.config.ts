@@ -215,7 +215,7 @@ export default defineConfig(() => {
                     chunkFileNames: 'js/[name]-[hash].js',
                     entryFileNames: 'js/[name]-[hash].js',
                     codeSplitting: {
-                        includeDependenciesRecursively: false,
+                        includeDependenciesRecursively: true,
                         groups: [
                             {
                                 name:  'leaflet',
