@@ -74,7 +74,8 @@ jobs:
           build-date: ${{ needs.setup.outputs.build-date }}
           build-node-options: ${{ vars.BUILD_NODE_OPTIONS }}
           check-3rd-api: '0'
-          skip-tests: ${{ vars.SKIP_TESTS }}
+          # Snapshot artifacts are built for deployment; tests run in the dedicated CI workflow.
+          skip-tests: '1'
           platform: linux/amd64
           platform-name: linux-amd64
           docker-push: ${{ needs.setup.outputs.docker-push }}
@@ -110,7 +111,7 @@ jobs:
           build-date: ${{ needs.setup.outputs.build-date }}
           build-node-options: ${{ vars.BUILD_NODE_OPTIONS }}
           check-3rd-api: '0'
-          skip-tests: ${{ vars.SKIP_TESTS }}
+          skip-tests: '1'
           platform: ${{ matrix.platform }}
           platform-name: ${{ matrix.platform-name }}
           docker-push: ${{ needs.setup.outputs.docker-push }}
@@ -158,7 +159,7 @@ jobs:
           build-unix-time: ${{ needs.setup.outputs.build-unix-time }}
           build-date: ${{ needs.setup.outputs.build-date }}
           check-3rd-api: '0'
-          skip-tests: ${{ vars.SKIP_TESTS }}
+          skip-tests: '1'
           backend-artifact-name-prefix: ${{ needs.setup.outputs.ezbookkeeping-backend-artifact-name-prefix }}
 
   build-macos-backend:
@@ -175,7 +176,7 @@ jobs:
           build-unix-time: ${{ needs.setup.outputs.build-unix-time }}
           build-date: ${{ needs.setup.outputs.build-date }}
           check-3rd-api: '0'
-          skip-tests: ${{ vars.SKIP_TESTS }}
+          skip-tests: '1'
           backend-artifact-name-prefix: ${{ needs.setup.outputs.ezbookkeeping-backend-artifact-name-prefix }}
 
   build-windows-package:
