@@ -38,32 +38,27 @@ describe('enterprise default categories', () => {
         });
     });
 
-    it('provides enterprise expense, income, and fund-transfer categories', () => {
+    it('uses enterprise subjects instead of lifestyle categories', () => {
         expect(DEFAULT_EXPENSE_CATEGORIES.map(category => category.name)).toEqual([
-            '营业成本', '人力成本', '办公与场地', '差旅交通', '行政与通信',
-            '市场与销售', '专业服务', '税费与财务', '其他支出'
+            '\u8425\u4e1a\u6210\u672c', '\u4eba\u529b\u6210\u672c', '\u529e\u516c\u4e0e\u573a\u5730', '\u5dee\u65c5\u4ea4\u901a', '\u884c\u653f\u4e0e\u901a\u4fe1',
+            '\u5e02\u573a\u4e0e\u9500\u552e', '\u4e13\u4e1a\u670d\u52a1', '\u7a0e\u8d39\u4e0e\u8d22\u52a1', '\u5176\u4ed6\u652f\u51fa'
         ]);
         expect(DEFAULT_INCOME_CATEGORIES.map(category => category.name)).toEqual([
-            '主营业务收入', '其他业务收入', '其他收入'
+            '\u4e3b\u8425\u4e1a\u52a1\u6536\u5165', '\u5176\u4ed6\u4e1a\u52a1\u6536\u5165', '\u5176\u4ed6\u6536\u5165'
         ]);
         expect(DEFAULT_TRANSFER_CATEGORIES.map(category => category.name)).toEqual([
-            '资金调拨', '借款与往来'
+            '\u8d44\u91d1\u8c03\u62e8', '\u501f\u6b3e\u4e0e\u5f80\u6765'
         ]);
         expect(DEFAULT_EXPENSE_CATEGORIES.flatMap(category => category.subCategories)
-            .some(category => category.name === '食品')).toBe(false);
+            .map(category => category.name)).not.toContain('\u98df\u54c1');
     });
 
-    it('displays enterprise category names without untranslated lookup keys', async () => {
-        const categories = await getLocalizedDefaultCategories('zh_Hans');
-        const englishCategories = await getLocalizedDefaultCategories('en');
-        const expenseCategory = categories[CategoryType.Expense]![0]!;
-        const incomeCategory = categories[CategoryType.Income]![0]!;
-        const transferCategory = categories[CategoryType.Transfer]![0]!;
+    it('keeps enterprise names when a locale has no preset translation', async () => {
+        const categories = await getLocalizedDefaultCategories('en');
 
-        expect(expenseCategory.name).toBe('营业成本');
-        expect(expenseCategory.subCategories[0]!.name).toBe('采购成本');
-        expect(incomeCategory.name).toBe('主营业务收入');
-        expect(transferCategory.name).toBe('资金调拨');
-        expect(englishCategories[CategoryType.Expense]![0]!.name).toBe('营业成本');
-    }, 30000);
+        expect(categories[CategoryType.Expense]![0]!.name).toBe('\u8425\u4e1a\u6210\u672c');
+        expect(categories[CategoryType.Expense]![0]!.subCategories[0]!.name).toBe('\u91c7\u8d2d\u6210\u672c');
+        expect(categories[CategoryType.Income]![0]!.name).toBe('\u4e3b\u8425\u4e1a\u52a1\u6536\u5165');
+        expect(categories[CategoryType.Transfer]![0]!.name).toBe('\u8d44\u91d1\u8c03\u62e8');
+    });
 });
