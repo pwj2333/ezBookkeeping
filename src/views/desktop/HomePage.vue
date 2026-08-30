@@ -1,6 +1,16 @@
 <template>
     <main-page-layout no-navbar>
         <template #content>
+            <div class="yunzhi-workbench-header d-flex align-center justify-space-between flex-wrap ga-3 mb-4">
+                <div>
+                    <div class="text-h5 font-weight-bold">云智科技企业工作台</div>
+                    <div class="text-body-2 text-medium-emphasis">统一查看企业收支、账户和费用明细</div>
+                </div>
+                <div class="d-flex ga-2">
+                    <v-btn color="primary" prepend-icon="mdi-plus" to="/transaction/list?pageType=0&dateType=7">快速记账</v-btn>
+                    <v-btn variant="tonal" prepend-icon="mdi-format-list-bulleted" to="/transaction/list?pageType=0&dateType=7">费用明细</v-btn>
+                </div>
+            </div>
             <overview-dashboard :layout="layout" :loading="loadingOverview" @refresh="reload(true)" />
         </template>
     </main-page-layout>
@@ -144,5 +154,9 @@ if (isUserLogined() && isUserUnlocked()) {
     inline-size: 5rem;
     inset-block-end: 0.5rem;
     inset-inline-end: 1rem;
+}
+
+.yunzhi-workbench-header {
+    min-height: 72px;
 }
 </style>

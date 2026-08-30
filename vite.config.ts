@@ -215,6 +215,7 @@ export default defineConfig(() => {
                     },
                     chunkFileNames: 'js/[name]-[hash].js',
                     entryFileNames: 'js/[name]-[hash].js',
+                    /* codeSplitting disabled: Rolldown manual groups broke shared init bindings.
                     codeSplitting: {
                         includeDependenciesRecursively: false,
                         groups: [
@@ -276,6 +277,7 @@ export default defineConfig(() => {
                             }
                         ]
                     }
+                    */
                 },
                 treeshake: false
             },
