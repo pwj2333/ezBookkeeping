@@ -323,7 +323,7 @@ export function getRtlLocales(): Record<string, boolean> {
 }
 
 export function useI18n() {
-    const { t, locale } = useVueI18n();
+    const { t, te, locale } = useVueI18n();
 
     const settingsStore = useSettingsStore();
     const userStore = useUserStore();
@@ -1499,6 +1499,13 @@ export function useI18n() {
         const allCategories: Record<string, LocalizedPresetCategory[]> = {};
         const categoryTypes: CategoryType[] = [];
 
+        // ponytail: enterprise preset names are Chinese fallback labels; add locale entries when multilingual labels are needed.
+        const getPresetCategoryName = (name: string): string => {
+            const key = 'category.' + name;
+
+            return te(key, locale) ? t(key, {}, { locale: locale }) : name;
+        };
+
         if (categoryType === 0) {
             categoryTypes.push(...ALL_CATEGORY_TYPES);
         } else {
@@ -1519,7 +1526,7 @@ export function useI18n() {
 
             for (const category of defaultCategories) {
                 const submitCategory: LocalizedPresetCategory = {
-                    name: t('category.' + category.name, {}, { locale: locale }),
+                    name: getPresetCategoryName(category.name),
                     type: categoryType,
                     icon: category.categoryIconId,
                     iconType: IconType.System,
@@ -1529,7 +1536,7 @@ export function useI18n() {
 
                 for (const subCategory of category.subCategories) {
                     const submitSubCategory: LocalizedPresetSubCategory = {
-                        name: t('category.' + subCategory.name, {}, { locale: locale }),
+                        name: getPresetCategoryName(subCategory.name),
                         type: categoryType,
                         icon: subCategory.categoryIconId,
                         iconType: IconType.System,
