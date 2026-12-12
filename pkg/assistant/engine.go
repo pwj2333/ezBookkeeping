@@ -20,14 +20,17 @@ import (
 )
 
 type Engine struct {
-	config  *settings.Config
-	router  *gin.Engine
-	wake    chan struct{}
-	inboxMu sync.Mutex
+	config     *settings.Config
+	router     *gin.Engine
+	wake       chan struct{}
+	inboxMu    sync.Mutex
+	wecomMu    sync.RWMutex
+	wecomState wecomConnectionState
+	wecomWake  chan struct{}
 }
 
 func New(config *settings.Config, router *gin.Engine) (*Engine, error) {
-	e := &Engine{config: config, router: router, wake: make(chan struct{}, 1)}
+	e := &Engine{config: config, router: router, wake: make(chan struct{}, 1), wecomWake: make(chan struct{}, 1)}
 	err := e.db().SyncStructs(new(models.AssistantSettings), new(models.AssistantBinding), new(models.AssistantLinkCode), new(models.AssistantTask), new(models.AssistantOperation), new(models.AssistantAttachment))
 	return e, err
 }
@@ -42,13 +45,18 @@ func (e *Engine) notify() {
 // ponytail: one worker per instance serializes conversations. Deploy one replica;
 // add cross-instance leases before scaling out. Started writes are never replayed.
 func (e *Engine) Start(ctx context.Context) error {
-	_, err := e.db().NewSession(core.NewNullContext()).Where("status = ?", "running").Cols("status", "output", "reply_pending").Update(&models.AssistantTask{Status: "uncertain", Output: "服务重启时任务尚未完成。已开始的操作不会自动重试，请先核对执行记录及账目。", ReplyPending: true})
+	_, err := e.db().NewSession(core.NewNullContext()).Where("status = ? AND channel = ?", "running", "feishu").Cols("reply_pending").Update(&models.AssistantTask{ReplyPending: true})
+	if err != nil {
+		return err
+	}
+	_, err = e.db().NewSession(core.NewNullContext()).Where("status = ?", "running").Cols("status", "output").Update(&models.AssistantTask{Status: "uncertain", Output: "服务重启时任务尚未完成。已开始的操作不会自动重试，请先核对执行记录及账目。"})
 	if err != nil {
 		return err
 	}
 	if ctx.Err() != nil {
 		return nil
 	}
+	go e.wecomLoop(ctx)
 	go func() {
 		ticker := time.NewTicker(time.Second)
 		defer ticker.Stop()
@@ -181,9 +189,15 @@ func (e *Engine) saveTask(task *models.AssistantTask, status, output string, mes
 	task.Output = output
 	task.Updated = time.Now().UnixMilli()
 	task.Messages = jsonString(messages)
-	task.ReplyPending = task.Channel == "feishu" && status != "running"
+	columns := []string{"status", "output", "updated", "messages", "reply_attempts"}
+	// Socket receipts remain pending until the platform acknowledges the final reply.
+	// A confirmed task's old stream stays closed; the confirmation receipt follows it.
+	if !isWecomSocketTask(task) {
+		task.ReplyPending = task.Channel == "feishu" && status != "running"
+		columns = append(columns, "reply_pending")
+	}
 	task.ReplyAttempts = 0
-	_, err := e.db().NewSession(core.NewNullContext()).ID(task.Id).Cols("status", "output", "updated", "messages", "reply_pending", "reply_attempts").Update(task)
+	_, err := e.db().NewSession(core.NewNullContext()).ID(task.Id).Cols(columns...).Update(task)
 	return err
 }
 

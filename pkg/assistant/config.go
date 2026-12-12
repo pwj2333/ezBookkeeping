@@ -39,11 +39,18 @@ type Config struct {
 	FeishuVerifyToken string `json:"feishuVerifyToken"`
 	FeishuEncryptKey  string `json:"feishuEncryptKey"`
 	WecomEnabled      bool   `json:"wecomEnabled"`
+	WecomMode         string `json:"wecomMode"`
+	WecomBotID        string `json:"wecomBotId"`
+	WecomBotSecret    string `json:"wecomBotSecret"`
 	WecomToken        string `json:"wecomToken"`
 	WecomAESKey       string `json:"wecomAesKey"`
 }
 
-func defaults() Config { return Config{Timeout: 45, MaxSteps: 12, DailyLimit: 100} }
+func defaults() Config {
+	return Config{Timeout: 45, MaxSteps: 12, DailyLimit: 100, WecomMode: "websocket"}
+}
+
+func (c Config) wecomSocket() bool { return c.WecomEnabled && c.WecomMode == "websocket" }
 
 func isAdmin(uid int64) bool {
 	for _, value := range strings.Split(os.Getenv("EBK_ASSISTANT_ADMIN_UIDS"), ",") {
@@ -113,6 +120,8 @@ func (e *Engine) loadConfig() (Config, error) {
 	if err != nil {
 		return conf, err
 	}
+	// Existing installations keep their callback mode until the administrator switches it.
+	conf.WecomMode = "callback"
 	err = json.Unmarshal([]byte(plain), &conf)
 	// Legacy application credentials cannot authenticate a smart bot. Require reconfiguration.
 	var legacy struct {
@@ -140,7 +149,14 @@ func validateConfig(c Config) error {
 	if c.FeishuEnabled && (c.FeishuAppID == "" || c.FeishuAppSecret == "" || c.FeishuVerifyToken == "" || c.FeishuEncryptKey == "") {
 		return errors.New("请填写完整飞书凭据及 Encrypt Key")
 	}
-	if c.WecomEnabled {
+	if c.WecomMode != "" && c.WecomMode != "callback" && c.WecomMode != "websocket" {
+		return errors.New("请选择企微长连接或 URL 回调模式")
+	}
+	if c.wecomSocket() {
+		if strings.TrimSpace(c.WecomBotID) == "" || len(c.WecomBotID) > 80 || strings.TrimSpace(c.WecomBotSecret) == "" || len(c.WecomBotSecret) > 512 {
+			return errors.New("请填写长连接专用的 BotID 和 Secret")
+		}
+	} else if c.WecomEnabled {
 		key, err := base64.StdEncoding.DecodeString(c.WecomAESKey + "=")
 		if err != nil || len(key) != 32 || len(c.WecomAESKey) != 43 || strings.TrimSpace(c.WecomToken) == "" || len(c.WecomToken) > 256 {
 			return errors.New("请填写智能机器人 API 模式的 Token 及 43 位 EncodingAESKey")

@@ -73,11 +73,11 @@ func (e *Engine) status(c *gin.Context) {
 		fail(c, 500, "绑定读取失败")
 		return
 	}
-	ok(c, gin.H{"enabled": conf.Enabled, "admin": isAdmin(uid(c)), "uid": strconv.FormatInt(uid(c), 10), "bindings": bindings, "feishuEnabled": conf.FeishuEnabled, "wecomEnabled": conf.WecomEnabled, "actionCount": len(actions)})
+	ok(c, gin.H{"enabled": conf.Enabled, "admin": isAdmin(uid(c)), "uid": strconv.FormatInt(uid(c), 10), "bindings": bindings, "feishuEnabled": conf.FeishuEnabled, "wecomEnabled": conf.WecomEnabled, "wecomConnection": e.wecomConnection(conf), "actionCount": len(actions)})
 }
 
 func maskConfig(c Config) Config {
-	for _, field := range []*string{&c.APIKey, &c.FeishuAppSecret, &c.FeishuVerifyToken, &c.FeishuEncryptKey, &c.WecomToken, &c.WecomAESKey} {
+	for _, field := range []*string{&c.APIKey, &c.FeishuAppSecret, &c.FeishuVerifyToken, &c.FeishuEncryptKey, &c.WecomToken, &c.WecomAESKey, &c.WecomBotSecret} {
 		if *field != "" {
 			*field = "********"
 		}
@@ -85,7 +85,7 @@ func maskConfig(c Config) Config {
 	return c
 }
 func keepSecrets(next *Config, old Config) {
-	pairs := [][2]*string{{&next.APIKey, &old.APIKey}, {&next.FeishuAppSecret, &old.FeishuAppSecret}, {&next.FeishuVerifyToken, &old.FeishuVerifyToken}, {&next.FeishuEncryptKey, &old.FeishuEncryptKey}, {&next.WecomToken, &old.WecomToken}, {&next.WecomAESKey, &old.WecomAESKey}}
+	pairs := [][2]*string{{&next.APIKey, &old.APIKey}, {&next.FeishuAppSecret, &old.FeishuAppSecret}, {&next.FeishuVerifyToken, &old.FeishuVerifyToken}, {&next.FeishuEncryptKey, &old.FeishuEncryptKey}, {&next.WecomToken, &old.WecomToken}, {&next.WecomAESKey, &old.WecomAESKey}, {&next.WecomBotSecret, &old.WecomBotSecret}}
 	for _, pair := range pairs {
 		if *pair[0] == "********" {
 			*pair[0] = *pair[1]
@@ -151,6 +151,12 @@ func (e *Engine) putSettings(c *gin.Context) {
 	if err != nil {
 		fail(c, 500, "配置保存失败")
 		return
+	}
+	if old.WecomEnabled != next.WecomEnabled || old.WecomMode != next.WecomMode || wecomTenant(old, "") != wecomTenant(next, "") || e.wecomConnection(old).State == "error" {
+		select {
+		case e.wecomWake <- struct{}{}:
+		default:
+		}
 	}
 	ok(c, maskConfig(next))
 }

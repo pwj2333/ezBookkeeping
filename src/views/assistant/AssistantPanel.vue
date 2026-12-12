@@ -65,11 +65,11 @@
             <label class="check"><input type="checkbox" v-model="config.feishuEnabled" /> 启用飞书</label>
             <label>App ID<input v-model.trim="config.feishuAppId" /></label><label>App Secret<input v-model="config.feishuAppSecret" type="password" autocomplete="new-password" /></label><label>Verification Token<input v-model="config.feishuVerifyToken" type="password" autocomplete="new-password" /></label><label>Encrypt Key<input v-model="config.feishuEncryptKey" type="password" autocomplete="new-password" /></label>
             <p>事件订阅：im.message.receive_v1。应用需消息接收和发送权限。回调地址：</p><code>{{ origin }}/integrations/feishu/events</code>
-            <h2>企业微信智能机器人（API 模式）</h2>
+            <h2>企业微信智能机器人（长连接 API）</h2>
             <label class="check"><input type="checkbox" v-model="config.wecomEnabled" /> 启用企微智能机器人</label>
-            <label>Token<input v-model.trim="config.wecomToken" type="password" autocomplete="new-password" /></label><label>EncodingAESKey<input v-model.trim="config.wecomAesKey" type="password" autocomplete="new-password" /></label>
-            <p>在企微创建智能机器人，选择 API 模式的 URL 回调，使用相同的 Token 和 EncodingAESKey。先在此保存并启用，再到企微验证回调地址：</p><code>{{ origin }}/integrations/wecom/events</code>
-            <p>绑定后可直接在机器人私聊发指令；处理结果和确认提示会回复到企微。收到确认提示后，发送“确认 操作编号”或“取消 操作编号”。</p>
+            <label>BotID<input v-model.trim="config.wecomBotId" placeholder="企微机器人配置页的 BotID" /></label><label>长连接 Secret<input v-model="config.wecomBotSecret" type="password" autocomplete="new-password" placeholder="企微 API 模式专用 Secret" /></label>
+            <p>请在企微智能机器人设置中选择“API 配置 → 使用长连接”，保存后复制 BotID 和长连接 Secret 到这里。服务器会自动建立连接、发送心跳并在断线后重连，无需填写域名、URL、Token 或 EncodingAESKey。切换模式或更换凭据后，请重新生成企微绑定码并在私聊发送。</p>
+            <p v-if="status?.wecomConnection" class="notice">企微连接：{{ status.wecomConnection.message }}（{{ status.wecomConnection.state }}）</p>
             <div class="toolbar"><button type="submit" :disabled="busy">保存配置</button><button type="button" :disabled="busy" @click="testModel">测试已保存的模型</button></div>
             <p>密钥仅保存于后端，星号表示保持现有值；清空后保存表示删除。连接测试会产生少量模型用量，不操作账本。</p>
         </form>
@@ -83,8 +83,8 @@ import services from '@/lib/services.ts';
 
 interface Attachment { id: string; name: string; expires: number }
 interface Binding { id: string; channel: string; sender: string; timezone: string }
-interface Status { enabled: boolean; admin: boolean; uid: string; bindings: Binding[]; feishuEnabled: boolean; wecomEnabled: boolean }
-interface Configuration { enabled: boolean; baseUrl: string; apiKey: string; model: string; timeout: number; maxSteps: number; dailyLimit: number; autoCreate: boolean; allowPrivateUrl: boolean; feishuEnabled: boolean; feishuAppId: string; feishuAppSecret: string; feishuVerifyToken: string; feishuEncryptKey: string; wecomEnabled: boolean; wecomToken: string; wecomAesKey: string }
+interface Status { enabled: boolean; admin: boolean; uid: string; bindings: Binding[]; feishuEnabled: boolean; wecomEnabled: boolean; wecomConnection?: { state: string; message: string; updated: number } }
+interface Configuration { enabled: boolean; baseUrl: string; apiKey: string; model: string; timeout: number; maxSteps: number; dailyLimit: number; autoCreate: boolean; allowPrivateUrl: boolean; feishuEnabled: boolean; feishuAppId: string; feishuAppSecret: string; feishuVerifyToken: string; feishuEncryptKey: string; wecomEnabled: boolean; wecomMode: string; wecomBotId: string; wecomBotSecret: string; wecomToken: string; wecomAesKey: string }
 interface Operation { id: string; name: string; description: string; arguments: string; result: string; status: string }
 interface TaskEntry { task: { id: string; session: string; channel: string; input: string; output: string; status: string }; operations: Operation[] }
 const tab = ref('chat'); const status = ref<Status>(); const config = ref<Configuration>(); const tasks = ref<TaskEntry[]>([]);
@@ -105,14 +105,14 @@ function newSession(): void { session.value = crypto.randomUUID(); notice.value 
 async function confirm(id: string, accept: boolean): Promise<void> { busy.value = true; try { await services.assistantPost('confirm',{id,accept}); await refresh(); } catch(e) { showError(e); } finally { busy.value = false; } }
 async function bind(channel: string): Promise<void> { busy.value = true; try { bindingCode.value = (await services.assistantPost<{code:string}>('binding',{channel,timezone})).data.result.code; } catch(e) { showError(e); } finally { busy.value = false; } }
 async function unbind(id: string): Promise<void> { try { await services.assistantPost('unbind',{id}); await loadStatus(); } catch(e) { showError(e); } }
-async function save(): Promise<void> { busy.value = true; error.value = ''; try { config.value = (await services.assistantPost<Configuration>('settings',config.value)).data.result; await loadStatus(); notice.value = '配置已保存，对新请求生效。'; } catch(e) { showError(e); } finally { busy.value = false; } }
+async function save(): Promise<void> { busy.value = true; error.value = ''; try { if (config.value) config.value.wecomMode = 'websocket'; config.value = (await services.assistantPost<Configuration>('settings',config.value)).data.result; await loadStatus(); notice.value = '配置已保存，对新请求生效。'; } catch(e) { showError(e); } finally { busy.value = false; } }
 async function testModel(): Promise<void> { busy.value = true; error.value = ''; try { notice.value = (await services.assistantPost<{message:string}>('test',{})).data.result.message; } catch(e) { showError(e); } finally { busy.value = false; } }
 async function download(id: string, action: string): Promise<void> { try { const response = await services.assistantDownload(id); const url = URL.createObjectURL(response.data); const a = document.createElement('a'); a.href = url; a.download = action === 'data_export_tsv' ? 'transactions.tsv' : 'transactions.csv'; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); } catch(e) { showError(e); } }
 async function loadFiles(): Promise<void> { files.value = (await services.assistantGet<Attachment[]>('attachments')).data.result || []; }
 function useFile(file: Attachment): void { input.value += `\n附件 ${file.name}，fileId=${file.id}。`; }
 async function upload(event: Event): Promise<void> { const target = event.target as HTMLInputElement; const file = target.files?.[0]; if (!file) return; busy.value = true; error.value = ''; try { const data = new FormData(); data.append('file', file); const result = (await services.assistantPost<Attachment>('attachments', data)).data.result; await loadFiles(); useFile(result); notice.value = '附件已上传，可在指令中说明如何处理；也可复制附件编号给机器人。'; } catch(e) { showError(e); } finally { target.value = ''; busy.value = false; } }
 async function removeFile(id: string): Promise<void> { try { await services.assistantPost('attachments/delete', {id}); await loadFiles(); } catch(e) { showError(e); } }
-onMounted(async () => { try { await loadStatus(); await loadFiles(); if(status.value?.admin) config.value = (await services.assistantGet<Configuration>('settings')).data.result; await refresh(); timer = setInterval(() => { if (!document.hidden) void refresh(); }, 2500); } catch(e) { showError(e); } });
+onMounted(async () => { try { await loadStatus(); await loadFiles(); if(status.value?.admin) config.value = (await services.assistantGet<Configuration>('settings')).data.result; await refresh(); timer = setInterval(() => { if (!document.hidden) { void refresh(); void loadStatus().catch(showError); } }, 2500); } catch(e) { showError(e); } });
 onBeforeUnmount(() => { if(timer) clearInterval(timer); });
 </script>
 

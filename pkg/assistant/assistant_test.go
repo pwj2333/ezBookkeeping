@@ -314,6 +314,7 @@ func TestBotCryptographyAndReplayBoundaries(t *testing.T) {
 	conf.FeishuEncryptKey = "secret"
 	conf.FeishuVerifyToken = "verify"
 	conf.WecomEnabled = true
+	conf.WecomMode = "callback"
 	conf.WecomAESKey = key
 	conf.WecomToken = "token"
 	setConfig(t, e, conf)
@@ -546,6 +547,7 @@ func TestWecomSmartBotConversation(t *testing.T) {
 	e, db, _ := setup(t)
 	conf := defaults()
 	conf.Enabled, conf.WecomEnabled, conf.AllowPrivateURL = true, true, true
+	conf.WecomMode = "callback"
 	conf.WecomToken = "smart-bot-token"
 	conf.WecomAESKey = strings.TrimRight(base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{9}, 32)), "=")
 	conf.Model = "test"
@@ -657,7 +659,7 @@ func TestWecomSmartBotConversation(t *testing.T) {
 func TestWecomSmartBotConfigurationAndExpiry(t *testing.T) {
 	e, db, token := setup(t)
 	conf := defaults()
-	conf.WecomEnabled, conf.WecomToken = true, "token"
+	conf.WecomEnabled, conf.WecomMode, conf.WecomToken = true, "callback", "token"
 	require.Error(t, validateConfig(conf))
 	conf.WecomAESKey = strings.TrimRight(base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{9}, 32)), "=")
 	require.NoError(t, validateConfig(conf))

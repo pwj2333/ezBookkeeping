@@ -205,6 +205,9 @@ func (e *Engine) feishu(c *gin.Context) {
 
 // The credential fingerprint separates smart bots from legacy application bindings and key rotations.
 func wecomTenant(c Config, botID string) string {
+	if c.WecomMode == "websocket" {
+		return "aibot-ws:" + hash(c.WecomBotID + ":" + c.WecomBotSecret)[:16] + ":" + botID
+	}
 	return "aibot:" + hash(c.WecomAESKey + ":" + c.WecomToken)[:16] + ":" + botID
 }
 
@@ -243,7 +246,7 @@ func wecomReply(c *gin.Context, conf Config, reply any) {
 
 func (e *Engine) wecom(c *gin.Context) {
 	conf, err := e.loadConfig()
-	if err != nil || !conf.WecomEnabled {
+	if err != nil || !conf.WecomEnabled || conf.wecomSocket() {
 		c.Status(404)
 		return
 	}
@@ -398,11 +401,16 @@ func (e *Engine) wecomStream(receipt *models.AssistantTask) (string, bool, error
 	return content, true, nil
 }
 
-func (e *Engine) receiveBot(channel, tenant, sender, event, text string) (*models.AssistantTask, error) {
+func (e *Engine) receiveBot(channel, tenant, sender, event, text string, requestID ...string) (*models.AssistantTask, error) {
 	e.inboxMu.Lock()
 	defer e.inboxMu.Unlock()
 	actor := hash(channel + ":" + tenant + ":" + sender)
 	key := hash(channel + ":" + tenant + ":" + event)
+	route := map[string]string{"tenant": tenant, "sender": sender}
+	socket := channel == "wecom" && strings.HasPrefix(tenant, "aibot-ws:") && len(requestID) == 1 && requestID[0] != ""
+	if socket {
+		route["req_id"] = requestID[0]
+	}
 	var existing models.AssistantTask
 	found, err := e.db().NewSession(core.NewNullContext()).Where("event_key = ?", key).Get(&existing)
 	if err != nil {
@@ -411,6 +419,12 @@ func (e *Engine) receiveBot(channel, tenant, sender, event, text string) (*model
 	if found {
 		if existing.Actor != actor {
 			return nil, errors.New("event sender mismatch")
+		}
+		if socket && existing.ReplyPending {
+			existing.Auth = jsonString(route)
+			if _, err = e.db().NewSession(core.NewNullContext()).ID(existing.Id).Cols("auth").Update(&existing); err != nil {
+				return nil, err
+			}
 		}
 		return &existing, nil
 	}
@@ -468,7 +482,7 @@ func (e *Engine) receiveBot(channel, tenant, sender, event, text string) (*model
 		output = "请先登录 ezBookkeeping，进入 AI 助手 → 机器人绑定，生成绑定码后在此私聊发送。"
 	} else if len(fields) == 2 && (fields[0] == "确认" || fields[0] == "取消" || fields[0] == "confirm" || fields[0] == "cancel") {
 		now := time.Now().UnixMilli()
-		receipt := models.AssistantTask{Id: randomID(), EventKey: key, Uid: userID, Channel: channel, Actor: actor, Session: actor, Timezone: timezone, Input: text, Output: "已收到，结果稍后回复。", Status: "complete", Created: now, Updated: now, ReplyPending: channel == "feishu", Auth: jsonString(map[string]string{"tenant": tenant, "sender": sender})}
+		receipt := models.AssistantTask{Id: randomID(), EventKey: key, Uid: userID, Channel: channel, Actor: actor, Session: actor, Timezone: timezone, Input: text, Output: "已收到，结果稍后回复。", Status: "complete", Created: now, Updated: now, ReplyPending: channel == "feishu" || socket, Auth: jsonString(route)}
 		err = e.db().DoTransaction(core.NewNullContext(), func(s datastore.DatabaseSession) error {
 			follow, err := confirmTask(s, userID, actor, fields[1], fields[0] == "确认" || fields[0] == "confirm")
 			if err != nil {
@@ -520,8 +534,8 @@ func (e *Engine) receiveBot(channel, tenant, sender, event, text string) (*model
 		status = "complete"
 	}
 	// Sender routing stays outside the model conversation.
-	task := models.AssistantTask{Id: randomID(), EventKey: key, Uid: userID, Channel: channel, Actor: actor, Session: actor, Timezone: timezone, Input: text, Output: output, Status: status, Created: now, Updated: now, ReplyPending: channel == "feishu" && output != ""}
-	task.Auth = jsonString(map[string]string{"tenant": tenant, "sender": sender})
+	task := models.AssistantTask{Id: randomID(), EventKey: key, Uid: userID, Channel: channel, Actor: actor, Session: actor, Timezone: timezone, Input: text, Output: output, Status: status, Created: now, Updated: now, ReplyPending: socket || (channel == "feishu" && output != "")}
+	task.Auth = jsonString(route)
 	if strings.HasPrefix(text, "绑定 ") || strings.HasPrefix(text, "bind ") {
 		task.Input = "[绑定账号]"
 	}
