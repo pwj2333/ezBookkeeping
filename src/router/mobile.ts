@@ -20,7 +20,7 @@ import StatisticsTransactionPage from '@/views/mobile/statistics/TransactionPage
 import StatisticsSettingsPage from '@/views/mobile/statistics/SettingsPage.vue';
 
 import TextSizeSettingsPage from '@/views/mobile/settings/TextSizeSettingsPage.vue';
-import PageSettingsPage from '@/views/mobile/settings/PageSettingsPage.vue';
+import PreferencesSettingsPage from '@/views/mobile/settings/PreferencesSettingsPage.vue';
 import OverviewLayoutEditorPage from '@/views/mobile/overview/LayoutEditorPage.vue';
 import ChartColorSchemeSettingsPage from '@/views/mobile/settings/ChartColorSchemeSettingsPage.vue';
 import AccountCategoryDisplayOrderSettingsPage from '@/views/mobile/settings/AccountCategoryDisplayOrderSettingsPage.vue';
@@ -51,6 +51,7 @@ import TagGroupListPage from '@/views/mobile/tags/GroupListPage.vue';
 
 import TemplateListPage from '@/views/mobile/templates/ListPage.vue';
 import EnterprisePage from '@/views/enterprise/EnterprisePage.vue';
+import ScheduledTransactionListPage from '@/views/mobile/schedules/ListPage.vue';
 
 function asyncResolve(component: unknown): (ctx: Router.RouteCallbackCtx) => void {
     return function({ resolve }: { resolve: ({ component }: { component: unknown }) => void }): void {
@@ -245,8 +246,8 @@ const routes: Router.RouteParameters[] = [
         beforeEnter: [checkLogin]
     },
     {
-        path: '/settings/page',
-        async: asyncResolve(PageSettingsPage),
+        path: '/settings/preferences',
+        async: asyncResolve(PreferencesSettingsPage),
         beforeEnter: [checkLogin]
     },
     {
@@ -361,7 +362,7 @@ const routes: Router.RouteParameters[] = [
     },
     {
         path: '/schedule/list',
-        async: asyncResolve(TemplateListPage),
+        async: asyncResolve(ScheduledTransactionListPage),
         beforeEnter: [checkLogin]
     },
     {

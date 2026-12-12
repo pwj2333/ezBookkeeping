@@ -1,4 +1,5 @@
-import { useI18n as useVueI18n } from 'vue-i18n';
+import { reactive } from 'vue';
+import { type I18nOptions as VueI18nOptions, useI18n as useVueI18n } from 'vue-i18n';
 import moment from 'moment-timezone';
 
 import {
@@ -7,14 +8,21 @@ import {
     type TypeAndName,
     type TypeAndNameWithAlternativeName,
     type TypeAndDisplayName,
+    type NameAndDisplayName,
     type LocalizedSwitchOption
 } from '@/core/base.ts';
 
 import {
     type LanguageInfo,
-    type LanguageOption,
-    ALL_LANGUAGES,
-    DEFAULT_LANGUAGE
+    type LanguageMessages,
+    type LanguageMessagesCacheEntry,
+    type LanguageOption
+} from '@/core/language.ts';
+
+import {
+    DEFAULT_LANGUAGE,
+    DEFAULT_LANGUAGE_CONTENT,
+    ALL_LANGUAGES
 } from '@/locales/index.ts';
 
 import {
@@ -109,6 +117,8 @@ import {
 } from '@/core/fiscalyear.ts';
 
 import {
+    type Coordinate,
+    type CoordinateFormatOptions,
     CoordinateDisplayType
 } from '@/core/coordinate.ts';
 
@@ -131,7 +141,8 @@ import {
 import {
     type LocalizedAccountCategory,
     AccountType,
-    AccountCategory
+    AccountCategory,
+    CreditCardAmountDisplayType
 } from '@/core/account.ts';
 
 import {
@@ -153,6 +164,10 @@ import {
 } from '@/core/import_transaction.ts';
 
 import {
+    ImportTransactionReplaceRuleConditionField
+} from '@/core/rule.ts';
+
+import {
     ScheduledTemplateFrequencyType
 } from '@/core/template.ts';
 
@@ -171,7 +186,8 @@ import {
     TransactionExplorerConditionOperator,
     TransactionExplorerDataDimension,
     TransactionExplorerValueMetric,
-    TransactionExplorerChartType
+    TransactionExplorerChartType,
+    TransactionExplorerCustomChartDisplayLayout
 } from '@/core/explorer.ts';
 
 import {
@@ -180,18 +196,19 @@ import {
     type LocalizedImportFileTypeSubType,
     type LocalizedImportFileTypeSupportedEncodings,
     type LocalizedImportFileDocument
-} from '@/core/file.ts';
+} from '@/core/import_transaction.ts';
 
 import type { LocaleDefaultSettings } from '@/core/setting.ts';
 import type { ErrorResponse } from '@/core/api.ts';
 
 import { AMOUNT_FACTOR, DISPLAY_HIDDEN_AMOUNT, INCOMPLETE_AMOUNT_SUFFIX } from '@/consts/numeral.ts';
 import { UTC_TIMEZONE, ALL_TIMEZONES } from '@/consts/timezone.ts';
-import { ALL_CURRENCIES } from '@/consts/currency.ts';
+import { ALL_CURRENCIES, ACCOUNT_CURRENCY_NOT_SET_VALUE } from '@/consts/currency.ts';
 import { DEFAULT_EXPENSE_CATEGORIES, DEFAULT_INCOME_CATEGORIES, DEFAULT_TRANSFER_CATEGORIES } from '@/consts/category.ts';
-import { KnownErrorCode, SPECIFIED_API_NOT_FOUND_ERRORS, PARAMETERIZED_ERRORS } from '@/consts/api.ts';
+import { PARSE_TRANSACTION_API_URL_PATH, KnownErrorCode, SPECIFIED_API_NOT_FOUND_ERRORS, PARAMETERIZED_ERRORS, SUPPORTED_PARSE_TRANSACTION_RECORD_ID_TYPES } from '@/consts/api.ts';
 import { OAUTH2_PROVIDER_DISPLAY_NAME } from '@/consts/oauth2.ts';
-import { DEFAULT_DOCUMENT_LANGUAGE_FOR_IMPORT_FILE, SUPPORTED_DOCUMENT_LANGUAGES_FOR_IMPORT_FILE, SUPPORTED_IMPORT_FILE_CATEGORY_AND_TYPES } from '@/consts/file.ts';
+import { DEFAULT_DOCUMENT_LANGUAGE_FOR_IMPORT_FILE, SUPPORTED_DOCUMENT_LANGUAGES_FOR_IMPORT_FILE, SUPPORTED_IMPORT_FILE_CATEGORY_AND_TYPES } from '@/consts/import_transaction.ts';
+import { ALL_MCP_TOOLS } from '@/consts/mcp.ts';
 
 import {
     type CategorizedAccount,
@@ -204,6 +221,7 @@ import type { LatestExchangeRateResponse, LocalizedLatestExchangeRate } from '@/
 import {
     isDefined,
     isObject,
+    isArray,
     isString,
     isNumber,
     isBoolean
@@ -254,6 +272,7 @@ import {
     formatNumber,
     formatBigDecimal,
     formatPercent,
+    formatHiddenPercent,
     formatExchangeRateAmount,
     getAdaptiveDisplayAmountRate
 } from '@/lib/numeral.ts';
@@ -265,14 +284,25 @@ import {
 } from '@/lib/currency.ts';
 
 import {
+    formatCoordinate
+} from '@/lib/coordinate.ts';
+
+import {
     getCategorizedAccountsMap,
     getAllFilteredAccountsBalance
 } from '@/lib/account.ts';
 
 import {
+    getAllLanguageMessagesCache,
+    getLanguageMessagesFromCacheEntries,
+    setLanguageMessagesCache,
     getSessionCurrentLanguageKey,
-    setSessionCurrentLanguageKey
+    setSessionCurrentLanguageKey,
+    getSessionLanguagePreview,
+    setSessionLanguagePreview
 } from '@/lib/settings.ts';
+
+import { isLanguagePreviewEnabled } from '@/lib/server_settings.ts';
 
 import services from '@/lib/services.ts';
 import logger from '@/lib/logger.ts';
@@ -280,6 +310,11 @@ import logger from '@/lib/logger.ts';
 import { useSettingsStore } from '@/stores/setting.ts';
 import { useUserStore } from '@/stores/user.ts';
 import { useExchangeRatesStore } from '@/stores/exchangeRates.ts';
+
+export type I18nOptions = VueI18nOptions & {
+    legacy: false;
+    messages: Record<string, object>;
+}
 
 export interface LocalizedErrorParameter {
     readonly key: string;
@@ -292,17 +327,89 @@ export interface LocalizedError {
     readonly parameters?: LocalizedErrorParameter[];
 }
 
-export function getI18nOptions(): object {
+const availableLanguageMessages: Record<string, LanguageMessages> = (function (): Record<string, LanguageMessages> {
+    const ret: Record<string, LanguageMessages> = {};
+    const cachedLanguageMessages: LanguageMessagesCacheEntry[] = getAllLanguageMessagesCache();
+
+    for (const languageKey of keys(ALL_LANGUAGES)) {
+        if (languageKey === DEFAULT_LANGUAGE) {
+            ret[DEFAULT_LANGUAGE] = DEFAULT_LANGUAGE_CONTENT;
+        } else {
+            try {
+                const languageMessages: LanguageMessages | undefined = getLanguageMessagesFromCacheEntries(languageKey, cachedLanguageMessages);
+
+                if (languageMessages) {
+                    ret[languageKey] = languageMessages;
+                }
+            } catch (ex) {
+                logger.warn(`failed to load cached language messages for ${languageKey}`, ex);
+            }
+        }
+    }
+
+    return ret;
+})();
+const loadedLanguages: Record<string, boolean> = {
+    [DEFAULT_LANGUAGE]: true
+};
+
+const allLanguageActualRtlSetting = reactive<Record<string, boolean>>({});
+const previewedLanguages = reactive<Record<string, boolean>>({});
+
+function parsePreviewLanguageMessages(json: string): LanguageMessages {
+    const value: unknown = JSON.parse(json.replace(/^\uFEFF/, ''));
+
+    function validate(value: unknown, path: string): asserts value is LanguageMessages {
+        if (!value || !isObject(value) || isArray(value)) {
+            throw new Error(`${path} must be a JSON object containing strings or nested objects.`);
+        }
+
+        for (const [key, message] of entries(value)) {
+            if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
+                throw new Error(`Unsupported message key: ${path}.${key}`);
+            }
+
+            if (!isString(message)) {
+                validate(message, `${path}.${key}`);
+            }
+        }
+    }
+
+    validate(value, 'Language configuration');
+    return value;
+}
+
+export function getI18nOptions(): I18nOptions {
     return {
         legacy: false,
         locale: DEFAULT_LANGUAGE,
         fallbackLocale: DEFAULT_LANGUAGE,
         formatFallbackMessages: true,
         messages: (function () {
-            const messages: Record<string, object> = {};
+            const messages: Record<string, LanguageMessages> = {};
 
-            for (const [languageKey, languageInfo] of entries(ALL_LANGUAGES)) {
-                messages[languageKey] = languageInfo.content;
+            for (const languageKey of keys(ALL_LANGUAGES)) {
+                if (isObject(availableLanguageMessages[languageKey])) {
+                    messages[languageKey] = availableLanguageMessages[languageKey];
+                } else {
+                    messages[languageKey] = {};
+                }
+
+                if (!isLanguagePreviewEnabled()) {
+                    continue;
+                }
+
+                const preview = getSessionLanguagePreview(languageKey);
+
+                if (preview && preview.data && preview.textDirection) {
+                    try {
+                        messages[languageKey] = parsePreviewLanguageMessages(preview.data);
+                        allLanguageActualRtlSetting[languageKey] = preview.textDirection === TextDirection.RTL;
+                        previewedLanguages[languageKey] = true;
+                    } catch (ex) {
+                        logger.warn(`failed to restore language preview for ${languageKey}`, ex);
+                    }
+                }
             }
 
             return messages;
@@ -311,19 +418,17 @@ export function getI18nOptions(): object {
 }
 
 export function getRtlLocales(): Record<string, boolean> {
-    const rtlLocales: Record<string, boolean> = {};
-
     for (const [languageKey, languageInfo] of entries(ALL_LANGUAGES)) {
-        if (languageInfo.textDirection === 'rtl') {
-            rtlLocales[languageKey] = true;
+        if (!isDefined(allLanguageActualRtlSetting[languageKey])) {
+            allLanguageActualRtlSetting[languageKey] = languageInfo.textDirection === TextDirection.RTL;
         }
     }
 
-    return rtlLocales;
+    return allLanguageActualRtlSetting;
 }
 
 export function useI18n() {
-    const { t, te, locale } = useVueI18n();
+    const { t, te, locale, getLocaleMessage, setLocaleMessage } = useVueI18n();
 
     const settingsStore = useSettingsStore();
     const userStore = useUserStore();
@@ -494,6 +599,61 @@ export function useI18n() {
         return localizedParameters;
     }
 
+    function getLocalizedErrorForParseImportTransactionsAPI(translatedMessage: string, recordId: string | undefined, originalData: unknown | undefined): string {
+        if (!isDefined(recordId) && !isDefined(originalData)) {
+            return translatedMessage;
+        }
+
+        const localizedRecordIds: string[] = [];
+
+        if (isString(recordId)) {
+            for (const recordIdItem of recordId.split('-')) {
+                const parts = recordIdItem.split(':');
+
+                if (parts.length !== 2) {
+                    localizedRecordIds.length = 0;
+                    break;
+                }
+
+                const recordIdType = parts[0]!;
+                const recordIdIndex = parts[1]!;
+                const recordIdTypeI18nKey = SUPPORTED_PARSE_TRANSACTION_RECORD_ID_TYPES[recordIdType];
+
+                if (!recordIdTypeI18nKey || !recordIdIndex) {
+                    localizedRecordIds.length = 0;
+                    break;
+                }
+
+                localizedRecordIds.push(t(recordIdTypeI18nKey, {
+                    index: recordIdIndex
+                }));
+            }
+        }
+
+        const textualOriginalData: string | undefined = isString(originalData) ? (originalData.length > 0 ? originalData : undefined) : (isDefined(originalData) ? JSON.stringify(originalData) : undefined);
+        const textualRecordId: string | undefined = localizedRecordIds.length > 0 ? localizedRecordIds.join(t('format.misc.multiIndexJoinSeparator')) : undefined;
+
+        if (isDefined(textualRecordId) && isDefined(textualOriginalData)) {
+            return t('format.misc.importTransactionParseErrorWithRecordIdAndData', {
+                error: translatedMessage,
+                recordId: textualRecordId,
+                data: textualOriginalData
+            });
+        } else if (isDefined(textualRecordId)) {
+            return t('format.misc.importTransactionParseErrorWithRecordId', {
+                error: translatedMessage,
+                recordId: textualRecordId
+            });
+        } else if (isDefined(textualOriginalData)) {
+            return t('format.misc.importTransactionParseErrorWithData', {
+                error: translatedMessage,
+                data: textualOriginalData
+            });
+        } else {
+            return translatedMessage;
+        }
+    }
+
     function getDateTimeLocaleData(): DateTimeLocaleData {
         return moment.localeData();
     }
@@ -645,6 +805,19 @@ export function useI18n() {
             ret.push({
                 type: typeAndName.type,
                 displayName: t(typeAndName.name)
+            });
+        }
+
+        return ret;
+    }
+
+    function getLocalizedNameDisplayName(nameDisplayNames: NameAndDisplayName[]): NameAndDisplayName[] {
+        const ret: NameAndDisplayName[] = [];
+
+        for (const item of nameDisplayNames) {
+            ret.push({
+                name: item.name,
+                displayName: t(item.displayName)
             });
         }
 
@@ -946,7 +1119,15 @@ export function useI18n() {
             return '';
         }
 
-        return t(finalMessage, parameters);
+        const translatedMessage = t(finalMessage, parameters);
+
+        if (isObject(message) && isObject(message.error) && isString(message.error.path) && isObject(message.error.context)) {
+            if (message.error.path.endsWith(PARSE_TRANSACTION_API_URL_PATH)) {
+                return getLocalizedErrorForParseImportTransactionsAPI(translatedMessage, message.error.context.recordId, message.error.context.originalData);
+            }
+        }
+
+        return translatedMessage;
     }
 
     function joinMultiText(textArray: string[]): string {
@@ -1011,12 +1192,11 @@ export function useI18n() {
 
     function getCurrentLanguageTextDirection(): TextDirection {
         const currentLanguageInfo = getCurrentLanguageInfo();
+        return currentLanguageInfo.textDirection;
+    }
 
-        if (currentLanguageInfo.textDirection === 'rtl') {
-            return TextDirection.RTL;
-        } else {
-            return TextDirection.LTR;
-        }
+    function getCurrentLanguageMessagesJson(): string {
+        return JSON.stringify(getLocaleMessage(locale.value), null, 4);
     }
 
     function getDefaultCurrency(): string {
@@ -1066,7 +1246,7 @@ export function useI18n() {
         }];
     }
 
-    function getAllCurrencies(): LocalizedCurrencyInfo[] {
+    function getAllCurrencies(withNotSet?: boolean): LocalizedCurrencyInfo[] {
         const allCurrencies: LocalizedCurrencyInfo[] = [];
 
         for (const currencyCode of keys(ALL_CURRENCIES)) {
@@ -1081,6 +1261,13 @@ export function useI18n() {
         allCurrencies.sort(function (c1, c2) {
             return c1.displayName.localeCompare(c2.displayName);
         })
+
+        if (withNotSet) {
+            allCurrencies.splice(0, 0, {
+                currencyCode: ACCOUNT_CURRENCY_NOT_SET_VALUE,
+                displayName: t('Not set')
+            });
+        }
 
         return allCurrencies;
     }
@@ -1310,7 +1497,7 @@ export function useI18n() {
                 utcOffset: utcOffset,
                 utcOffsetMinutes: getTimezoneOffsetMinutes(unixTime, timezoneInfo.timezoneName),
                 displayName: displayName,
-                displayNameWithUtcOffset: `(UTC${utcOffset}) ${displayName}`
+                displayNameWithUtcOffset: `${formatTimezoneUtcOffset(utcOffset, true)} ${displayName}`
             });
         }
 
@@ -1322,7 +1509,7 @@ export function useI18n() {
                 utcOffset: defaultTimezoneOffset,
                 utcOffsetMinutes: defaultTimezoneOffsetMinutes,
                 displayName: defaultDisplayName,
-                displayNameWithUtcOffset: `(UTC${defaultTimezoneOffset}) ${defaultDisplayName}`
+                displayNameWithUtcOffset: `${formatTimezoneUtcOffset(defaultTimezoneOffset, true)} ${defaultDisplayName}`
             });
         }
 
@@ -1347,7 +1534,7 @@ export function useI18n() {
         return [
             {
                 type: TimezoneTypeForStatistics.ApplicationTimezone.type,
-                displayName: t(TimezoneTypeForStatistics.ApplicationTimezone.name) + ` (UTC${currentTimezoneOffset})`
+                displayName: t(TimezoneTypeForStatistics.ApplicationTimezone.name) + ' ' + formatTimezoneUtcOffset(currentTimezoneOffset, true)
             },
             {
                 type: TimezoneTypeForStatistics.TransactionTimezone.type,
@@ -1714,7 +1901,13 @@ export function useI18n() {
     }
 
     function getLanguageInfo(languageKey: string): LanguageInfo | undefined {
-        return ALL_LANGUAGES[languageKey];
+        const languageInfo = ALL_LANGUAGES[languageKey];
+
+        if (languageInfo && previewedLanguages[languageKey]) {
+            return { ...languageInfo, textDirection: allLanguageActualRtlSetting[languageKey] ? TextDirection.RTL : TextDirection.LTR };
+        }
+
+        return languageInfo;
     }
 
     function getMonthShortName(monthName: string): string {
@@ -1726,7 +1919,10 @@ export function useI18n() {
     }
 
     function getMonthdayOrdinal(monthDay: number): string {
-        return t(`datetime.monthDayOrdinal.${monthDay}`);
+        const numeralSystem = getCurrentNumeralSystemType();
+        return t(`datetime.monthDayOrdinal.${monthDay}`, {
+            day: numeralSystem.formatNumber(monthDay)
+        });
     }
 
     function getMonthdayShortName(monthDay: number): string {
@@ -1968,6 +2164,10 @@ export function useI18n() {
             return '';
         }
 
+        if (currencyCode === ACCOUNT_CURRENCY_NOT_SET_VALUE) {
+            return t('Not set');
+        }
+
         return t(`currency.name.${currencyCode}`);
     }
 
@@ -2118,6 +2318,16 @@ export function useI18n() {
         }
 
         return formatRange(displayStartTime, displayEndTime);
+    }
+
+    function formatTimezoneUtcOffset(utcOffset: string, withParentheses?: boolean): string {
+        const isRtl = getCurrentLanguageTextDirection() === TextDirection.RTL;
+        const numeralSystem = getCurrentNumeralSystemType();
+        const displayOffset = numeralSystem.replaceWesternArabicDigitsToLocalizedDigits(utcOffset);
+        const displayText = withParentheses ? `(UTC${displayOffset})` : `UTC${displayOffset}`;
+
+        // Keep the UTC label, sign and digits together in right-to-left text.
+        return isRtl ? `\u2066${displayText}\u2069` : displayText;
     }
 
     function getTimezoneDifferenceDisplayText(unixTime: number, utcOffset: number): string {
@@ -2335,7 +2545,8 @@ export function useI18n() {
             }
         }
 
-        return formatNumber(value, numberFormatOptions, precision) + ' ' + displayUnit;
+        const displayText = formatNumber(value, numberFormatOptions, precision) + ' ' + displayUnit;
+        return getCurrentLanguageTextDirection() === TextDirection.RTL ? `\u2066${displayText}\u2069` : displayText;
     }
 
     function getFormattedExchangeRateAmount(value: BigDecimal, numeralSystem?: NumeralSystem): string {
@@ -2464,6 +2675,24 @@ export function useI18n() {
         return pageOptions;
     }
 
+    function getFormattedCoordinate(value: Coordinate, coordinateDisplayType?: CoordinateDisplayType): string {
+        if (!coordinateDisplayType) {
+            coordinateDisplayType = CoordinateDisplayType.valueOf(userStore.currentUserCoordinateDisplayType) ?? CoordinateDisplayType.Default;
+        }
+
+        const numberFormatOptions = getNumberFormatOptions({
+            digitGrouping: DigitGroupingType.None,
+            numeralSystem: NumeralSystem.WesternArabicNumerals
+        });
+
+        const options: CoordinateFormatOptions = {
+            coordinateDisplayType: coordinateDisplayType,
+            numberFormatOptions: numberFormatOptions
+        };
+
+        return formatCoordinate(value, options);
+    }
+
     function getLocalizedFileEncodingName(encoding: string): string {
         return t(`encoding.${encoding}`);
     }
@@ -2508,19 +2737,149 @@ export function useI18n() {
         }
     }
 
-    function setLanguage(languageKey: string | null, force?: boolean): LocaleDefaultSettings | null {
+    function getLocalizedImportTransactionCustomSampleScript(currentTimezoneName: string): string {
+        return `// ${t('sample.importTransactionCustomScript.headerComment')}
+/**
+ * ${t('sample.importTransactionCustomScript.functionDescription')}
+ * @param {string[]} row - ${t('sample.importTransactionCustomScript.functionParamRowDescription')}
+ * @param {number} index - ${t('sample.importTransactionCustomScript.functionParamIndexDescription')}
+ * @returns {ImportTransaction|null} ${t('sample.importTransactionCustomScript.functionReturnDescription')}
+ */
+function parse(row, index) {
+    if (index < 1) {
+        return null;
+    }
+
+    return {
+        // ${t('sample.importTransactionCustomScript.fieldTimeDescription')}
+        time: row[0],
+        // ${t('sample.importTransactionCustomScript.fieldUtcOffsetDescription')}
+        utcOffset: ${currentTimezoneName ? 'parseUtcOffset(\'' + currentTimezoneName + '\')' : '\'' + getTimezoneOffsetMinutes(getCurrentUnixTime()) + '\''},
+        // ${t('sample.importTransactionCustomScript.fieldTypeDescription')}
+        type: TransactionType.Expense,
+        // ${t('sample.importTransactionCustomScript.fieldCategoryNameDescription')}
+        categoryName: row[4],
+        // ${t('sample.importTransactionCustomScript.fieldSourceAccountNameDescription')}
+        sourceAccountName: row[5],
+        // ${t('sample.importTransactionCustomScript.fieldDestinationAccountNameDescription')}
+        destinationAccountName: row[8],
+        // ${t('sample.importTransactionCustomScript.fieldSourceAmountDescription')}
+        sourceAmount: row[7],
+        // ${t('sample.importTransactionCustomScript.fieldDestinationAmountDescription')}
+        destinationAmount: row[10],
+        // ${t('sample.importTransactionCustomScript.fieldGeoLocationDescription')}
+        geoLocation: undefined,
+        // ${t('sample.importTransactionCustomScript.fieldTagNamesDescription')}
+        tagNames: '',
+        // ${t('sample.importTransactionCustomScript.fieldCommentDescription')}
+        description: row[13]
+    };
+}`;
+    }
+
+    function loadLanguageResources(languageKey: string): Promise<LanguageMessages> {
+        const languageInfo = getLanguageInfo(languageKey);
+
+        if (!languageInfo) {
+            return Promise.reject({ message: 'Unable to load language resources. Please try again.' });
+        }
+
+        return loadLanguageMessages(languageKey, languageInfo).catch(ex => {
+            logger.error(`failed to load language resources for ${languageKey}`, ex);
+            return Promise.reject({ message: 'Unable to load language resources. Please try again.' });
+        });
+    }
+
+    function setLanguage(languageKey: string | null, force?: boolean): Promise<LocaleDefaultSettings | null> {
         if (!languageKey) {
             languageKey = getDefaultLanguage();
             logger.info(`No specified language, use browser default language ${languageKey}`);
         }
 
-        const languageInfo = getLanguageInfo(languageKey);
+        let languageInfo = getLanguageInfo(languageKey);
 
         if (!languageInfo) {
             languageKey = getDefaultLanguage();
+            languageInfo = getLanguageInfo(languageKey);
             logger.warn(`Not found language ${languageKey}, use browser default language ${languageKey}`);
         }
 
+        if (!languageKey || !languageInfo) {
+            logger.warn('No default language found');
+            return Promise.reject();
+        }
+
+        return new Promise((resolve, reject) => {
+            loadLanguageMessages(languageKey, languageInfo).then(() => {
+                const localeDefaultSettings = applyLanguage(languageKey, force);
+                applyTextDirection(languageInfo.textDirection);
+                resolve(localeDefaultSettings);
+            }).catch(ex => {
+                logger.error(`failed to load language resources for ${languageKey}`, ex);
+                reject({ message: 'Unable to load language resources. Please try again.' });
+            });
+        });
+    }
+
+    function loadLanguageMessages(languageKey: string, languageInfo: LanguageInfo): Promise<LanguageMessages> {
+        const cachedLanguageMessages: LanguageMessagesCacheEntry[] = getAllLanguageMessagesCache();
+        const isLoaded = loadedLanguages[languageKey];
+        const needReload = !isLoaded;
+        let messages = availableLanguageMessages[languageKey];
+
+        if (!messages) {
+            messages = getLanguageMessagesFromCacheEntries(languageKey, cachedLanguageMessages);
+        }
+
+        if (messages) {
+            if (needReload) {
+                languageInfo.loadContent().then(messages => {
+                    if (!messages || !isObject(messages) || !('global' in messages)) {
+                        logger.warn(`failed to load language messages for ${languageKey}`);
+                        return;
+                    }
+
+                    if (!hasPreviewedConfiguration(languageKey)) {
+                        setLocaleMessage(languageKey, messages);
+                    }
+
+                    availableLanguageMessages[languageKey] = messages;
+                    setLanguageMessagesCache(languageKey, messages);
+                    loadedLanguages[languageKey] = true;
+                }).catch(ex => {
+                    logger.warn(`failed to load language resources for ${languageKey}`, ex);
+                });
+            }
+
+            if (!hasPreviewedConfiguration(languageKey)) {
+                setLocaleMessage(languageKey, messages);
+            }
+
+            return Promise.resolve(messages);
+        }
+
+        return new Promise<LanguageMessages>((resolve, reject) => {
+            languageInfo.loadContent().then(messages => {
+                if (!messages || !isObject(messages) || !('global' in messages)) {
+                    reject(new Error(`Failed to load language messages for ${languageKey}`));
+                    return;
+                }
+
+                if (!hasPreviewedConfiguration(languageKey)) {
+                    setLocaleMessage(languageKey, messages);
+                }
+
+                availableLanguageMessages[languageKey] = messages;
+                setLanguageMessagesCache(languageKey, messages);
+                loadedLanguages[languageKey] = true;
+                resolve(messages);
+            }).catch(ex => {
+                reject(ex);
+            });
+        });
+    }
+
+    function applyLanguage(languageKey: string, force?: boolean): LocaleDefaultSettings | null {
         if (!force && locale.value === languageKey) {
             logger.info(`Current locale is already ${languageKey}`);
             return null;
@@ -2548,30 +2907,6 @@ export function useI18n() {
         services.setLocale(languageKey);
         document.querySelector('html')?.setAttribute('lang', languageKey);
 
-        if (document.querySelector('html')?.getAttribute('data-dir-mode') === 'static') {
-            if (languageInfo && languageInfo.textDirection === TextDirection.LTR) {
-                if (location.search.includes('rtl')) {
-                    const url = new URL(window.location.href);
-                    url.search = '';
-                    url.hash = '#/';
-                    window.location.replace(url.toString());
-                }
-            } else if (languageInfo && languageInfo.textDirection === TextDirection.RTL) {
-                if (!location.search.includes('rtl')) {
-                    const url = new URL(window.location.href);
-                    url.searchParams.set('rtl', '');
-                    url.hash = '#/';
-                    window.location.replace(url.toString());
-                }
-            }
-        } else {
-            if (languageInfo && languageInfo.textDirection === TextDirection.LTR) {
-                document.querySelector('html')?.removeAttribute('dir');
-            } else if (languageInfo && languageInfo.textDirection === TextDirection.RTL) {
-                document.querySelector('html')?.setAttribute('dir', 'rtl');
-            }
-        }
-
         const defaultCurrency = getDefaultCurrency();
         const defaultFirstDayOfWeekName = getDefaultFirstDayOfWeek();
         let defaultFirstDayOfWeek = WeekDay.DefaultFirstDay.type;
@@ -2580,12 +2915,93 @@ export function useI18n() {
             defaultFirstDayOfWeek = (WeekDay.parse(defaultFirstDayOfWeekName) as WeekDay).type;
         }
 
+        let preferredExpenseAmountColor = PresetAmountColor.DefaultExpenseColor;
+        let preferredIncomeAmountColor = PresetAmountColor.DefaultIncomeColor;
+
+        if (languageKey !== 'zh-Hans' && languageKey !== 'zh-Hant' && languageKey !== 'ja' && languageKey !== 'ko') {
+            preferredExpenseAmountColor = PresetAmountColor.Red;
+            preferredIncomeAmountColor = PresetAmountColor.Green;
+        }
+
         const localeDefaultSettings: LocaleDefaultSettings = {
             currency: defaultCurrency,
-            firstDayOfWeek: defaultFirstDayOfWeek
+            firstDayOfWeek: defaultFirstDayOfWeek,
+            preferredExpenseAmountColor: preferredExpenseAmountColor,
+            preferredIncomeAmountColor: preferredIncomeAmountColor
         };
 
         return localeDefaultSettings;
+    }
+
+    function applyTextDirection(textDirection: TextDirection): void {
+        if (document.querySelector('html')?.getAttribute('data-dir-mode') === 'static') {
+            if (textDirection === TextDirection.LTR) {
+                if (location.search.includes('rtl')) {
+                    const url = new URL(window.location.href);
+                    url.search = '';
+                    url.hash = '#/';
+                    window.location.replace(url.toString());
+                }
+            } else if (textDirection === TextDirection.RTL) {
+                if (!location.search.includes('rtl')) {
+                    const url = new URL(window.location.href);
+                    url.searchParams.set('rtl', '');
+                    url.hash = '#/';
+                    window.location.replace(url.toString());
+                }
+            }
+        } else {
+            if (textDirection === TextDirection.LTR) {
+                document.querySelector('html')?.removeAttribute('dir');
+            } else if (textDirection === TextDirection.RTL) {
+                document.querySelector('html')?.setAttribute('dir', 'rtl');
+            }
+        }
+    }
+
+    function hasPreviewedConfiguration(languageKey: string): boolean {
+        return !!previewedLanguages[languageKey];
+    }
+
+    function previewLanguage(json: string, textDirection: TextDirection): void {
+        const languageKey = locale.value;
+        const messages: LanguageMessages = parsePreviewLanguageMessages(json);
+        setSessionLanguagePreview(languageKey, {
+            data: json,
+            textDirection: textDirection
+        });
+        setLocaleMessage(languageKey, messages);
+        allLanguageActualRtlSetting[languageKey] = textDirection === TextDirection.RTL;
+        previewedLanguages[languageKey] = true;
+
+        settingsStore.updateLocalizedDefaultSettings(applyLanguage(languageKey, true));
+        applyTextDirection(textDirection);
+    }
+
+    function restoreLanguagePreview(): Promise<void> {
+        return new Promise((resolve, reject) => {
+            const languageKey = locale.value;
+            const languageInfo = ALL_LANGUAGES[languageKey];
+
+            if (!languageInfo) {
+                resolve();
+                return;
+            }
+
+            loadLanguageMessages(languageKey, languageInfo).then(messages => {
+                setSessionLanguagePreview(languageKey, null);
+                setLocaleMessage(languageKey, messages);
+                allLanguageActualRtlSetting[languageKey] = languageInfo.textDirection === TextDirection.RTL;
+                delete previewedLanguages[languageKey];
+
+                settingsStore.updateLocalizedDefaultSettings(applyLanguage(languageKey, true));
+                applyTextDirection(languageInfo.textDirection);
+                resolve();
+            }).catch(ex => {
+                logger.error(`failed to restore language messages for ${languageKey}`, ex);
+                reject(ex);
+            });
+        });
     }
 
     function setTimeZone(timezone: string): void {
@@ -2596,9 +3012,9 @@ export function useI18n() {
         }
     }
 
-    function initLocale(lastUserLanguage?: string, timezone?: string): LocaleDefaultSettings | null {
+    function initLocale(lastUserLanguage?: string, timezone?: string): Promise<LocaleDefaultSettings | null> {
         const sessionLanguageKey: string = getSessionCurrentLanguageKey();
-        let localeDefaultSettings: LocaleDefaultSettings | null = null;
+        let localeDefaultSettings: Promise<LocaleDefaultSettings | null>;
 
         if (lastUserLanguage && getLanguageInfo(lastUserLanguage)) {
             logger.info(`Last user language is ${lastUserLanguage}`);
@@ -2635,6 +3051,7 @@ export function useI18n() {
         getCurrentLanguageInfo,
         getCurrentLanguageDisplayName,
         getCurrentLanguageTextDirection,
+        getCurrentLanguageMessagesJson,
         // get localization default type
         getDefaultCurrency,
         getDefaultFirstDayOfWeek,
@@ -2676,6 +3093,7 @@ export function useI18n() {
         getAllIncomeAmountColors: () => getAllExpenseIncomeAmountColors(CategoryType.Income),
         getAllAccountCategories,
         getAllAccountTypes: () => getLocalizedDisplayNameAndType(AccountType.values()),
+        getAllCreditCardAmountDisplayTypes: () => getLocalizedDisplayNameAndType(CreditCardAmountDisplayType.values()),
         getAllCategoricalChartTypes: (withDesktopOnlyChart?: boolean) => getLocalizedDisplayNameAndType(CategoricalChartType.values(!!withDesktopOnlyChart)),
         getAllTrendChartTypes: () => getLocalizedDisplayNameAndType(TrendChartType.values()),
         getAllAccountBalanceTrendChartTypes: () => getLocalizedDisplayNameAndType(AccountBalanceTrendChartType.values()),
@@ -2688,6 +3106,7 @@ export function useI18n() {
         getAllTransactionQuickAddButtonActionTypes: () => getLocalizedDisplayNameAndType(TransactionQuickAddButtonActionType.values()),
         getAllTransactionScheduledFrequencyTypes: () => getLocalizedDisplayNameAndType(ScheduledTemplateFrequencyType.values()),
         getAllImportTransactionColumnTypes: () => getLocalizedDisplayNameAndType(ImportTransactionColumnType.values()),
+        getAllImportTransactionReplaceRuleConditionFields: () => getLocalizedNameValue(ImportTransactionReplaceRuleConditionField.values()),
         getAllTransactionDefaultCategories,
         getAllDisplayExchangeRates,
         getAllSupportedImportFileCagtegoryAndTypes,
@@ -2696,6 +3115,8 @@ export function useI18n() {
         getAllTransactionExplorerDataDimensions: (operators?: TransactionExplorerDataDimension[]) => getLocalizedNameValue(operators ?? TransactionExplorerDataDimension.values()),
         getAllTransactionExplorerValueMetrics: (operators?: TransactionExplorerValueMetric[]) => getLocalizedNameValue(operators ?? TransactionExplorerValueMetric.values()),
         getAllTransactionExplorerChartTypes: (operators?: TransactionExplorerChartType[]) => getLocalizedNameValue(operators ?? TransactionExplorerChartType.values()),
+        getAllTransactionExplorerCustomChartDisplayLayouts: () => getLocalizedDisplayNameAndType(TransactionExplorerCustomChartDisplayLayout.values()),
+        getAllMCPTools: () => getLocalizedNameDisplayName(ALL_MCP_TOOLS),
         // get localized info
         getLanguageInfo,
         getEnableDisableOption: (value: boolean) => t(value ? 'Enabled' : 'Disabled'),
@@ -2770,6 +3191,7 @@ export function useI18n() {
         formatDateTimeToGregorianDefaultDateTime: (dateTime: DateTime) => formatDateTime(dateTime, KnownDateTimeFormat.DefaultDateTime.format, getDateTimeFormatOptions({ numeralSystem: NumeralSystem.WesternArabicNumerals, calendarType: CalendarType.Gregorian })),
         // other format date time functions
         formatDateRange,
+        formatTimezoneUtcOffset,
         getTimezoneDifferenceDisplayText,
         getCalendarAlternateDates,
         getCalendarAlternateDate,
@@ -2788,8 +3210,10 @@ export function useI18n() {
         formatBigDecimalToWesternArabicNumeralsWithoutDigitGrouping: (value: BigDecimal, precision?: number) => getFormattedBigDecimal(value, NumeralSystem.WesternArabicNumerals, DigitGroupingType.None, precision),
         formatNumberToLocalizedNumerals: (value: number, precision?: number) => getFormattedNumber(value, undefined, undefined, precision),
         formatNumberToLocalizedNumeralsWithoutDigitGrouping: (value: number, precision?: number) => getFormattedNumber(value, undefined, DigitGroupingType.None, precision),
+        formatNumberToWesternArabicNumeralsWithoutDigitGrouping: (value: number, precision?: number) => getFormattedNumber(value, NumeralSystem.WesternArabicNumerals, DigitGroupingType.None, precision),
         formatPercentToLocalizedNumerals: (value: number, precision: number, lowPrecisionValue: string) => getFormattedPercentValue(value, precision, lowPrecisionValue),
         formatPercentToWesternArabicNumerals: (value: number, precision: number, lowPrecisionValue: string) => getFormattedPercentValue(value, precision, lowPrecisionValue, NumeralSystem.WesternArabicNumerals),
+        formatHiddenPercentToLocalizedNumerals: () => formatHiddenPercent(getCurrentNumeralSystemType()),
         formatChartValueToLocalizedNumerals: getFormattedChartValue,
         formatVolumeToLocalizedNumerals: getFormattedVolume,
         formatExchangeRateAmountToWesternArabicNumerals: (value: BigDecimal) => getFormattedExchangeRateAmount(value, NumeralSystem.WesternArabicNumerals),
@@ -2799,11 +3223,17 @@ export function useI18n() {
         getCategorizedAccountsWithDisplayBalance,
         getTablePageOptions,
         // other format functions
+        formatCoordinate: (value: Coordinate) => getFormattedCoordinate(value),
         getLocalizedFileEncodingName,
         getLocalizedOAuth2ProviderName,
         getLocalizedOAuth2LoginText,
+        getLocalizedImportTransactionCustomSampleScript,
         // localization setting functions
+        loadLanguageResources,
         setLanguage,
+        hasPreviewedConfiguration,
+        previewLanguage,
+        restoreLanguagePreview,
         setTimeZone,
         initLocale
     };

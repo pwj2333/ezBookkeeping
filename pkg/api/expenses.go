@@ -6,8 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"xorm.io/xorm"
-
 	"github.com/mayswind/ezbookkeeping/pkg/core"
 	"github.com/mayswind/ezbookkeeping/pkg/datastore"
 	"github.com/mayswind/ezbookkeeping/pkg/errs"
@@ -141,7 +139,7 @@ func (a *ExpensesApi) CreateHandler(c *core.WebContext) (any, *errs.Error) {
 		return nil, errs.ErrIncompleteOrIncorrectSubmission
 	}
 
-	if err := store.DoTransaction(req.EnterpriseID, c, func(sess *xorm.Session) error {
+	if err := store.DoTransaction(req.EnterpriseID, c, func(sess datastore.DatabaseSession) error {
 		if _, err := sess.Insert(document); err != nil {
 			return err
 		}
@@ -177,7 +175,7 @@ func (a *ExpensesApi) UpdateHandler(c *core.WebContext) (any, *errs.Error) {
 	}
 	uid := c.GetCurrentUid()
 	var document models.ExpenseDocument
-	if err := store.DoTransaction(req.EnterpriseID, c, func(sess *xorm.Session) error {
+	if err := store.DoTransaction(req.EnterpriseID, c, func(sess datastore.DatabaseSession) error {
 		found, err := sess.Where("expense_document_id = ? AND enterprise_id = ? AND book_id = ? AND deleted = ?", req.ID, req.EnterpriseID, req.BookID, false).Get(&document)
 		if err != nil || !found {
 			return errExpenseTransitionInvalid
@@ -269,7 +267,7 @@ func (a *ExpensesApi) ListHandler(c *core.WebContext) (any, *errs.Error) {
 		return nil, errs.ErrOperationFailed
 	}
 	documents := make([]*models.ExpenseDocument, 0)
-	if err := query.Desc("expense_document_id").Find(&documents); err != nil {
+	if err := query.OrderBy("expense_document_id DESC").Find(&documents); err != nil {
 		return nil, errs.ErrOperationFailed
 	}
 	items := make([]*ExpenseDocumentInfo, len(documents))
@@ -331,7 +329,7 @@ func (a *ExpensesApi) transitionWithRequest(c *core.WebContext, req ExpenseTrans
 	uid := c.GetCurrentUid()
 	var document models.ExpenseDocument
 	var details []*models.ExpenseDetail
-	if err := store.DoTransaction(req.EnterpriseID, c, func(sess *xorm.Session) error {
+	if err := store.DoTransaction(req.EnterpriseID, c, func(sess datastore.DatabaseSession) error {
 		found, err := sess.Where("expense_document_id = ? AND enterprise_id = ? AND book_id = ? AND deleted = ?", req.ID, req.EnterpriseID, req.BookID, false).Get(&document)
 		if err != nil || !found || document.Version != req.Version {
 			return errExpenseTransitionInvalid
@@ -422,9 +420,9 @@ func expenseDetailsFromRequest(c *core.WebContext, store *datastore.DataStore, r
 	return details, nil
 }
 
-func loadExpenseDetails(sess *xorm.Session, documentID, enterpriseID, bookID int64) ([]*models.ExpenseDetail, error) {
+func loadExpenseDetails(sess datastore.DatabaseSession, documentID, enterpriseID, bookID int64) ([]*models.ExpenseDetail, error) {
 	details := make([]*models.ExpenseDetail, 0)
-	err := sess.Where("expense_document_id = ? AND enterprise_id = ? AND book_id = ?", documentID, enterpriseID, bookID).Asc("expense_detail_id").Find(&details)
+	err := sess.Where("expense_document_id = ? AND enterprise_id = ? AND book_id = ?", documentID, enterpriseID, bookID).OrderBy("expense_detail_id ASC").Find(&details)
 	return details, err
 }
 

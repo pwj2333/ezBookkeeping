@@ -4,6 +4,9 @@
         item-value="currencyCode"
         auto-select-first
         persistent-placeholder
+        :class="{ 'currency-select-auto-size': autoSize }"
+        :density="density"
+        :variant="variant"
         :disabled="disabled"
         :label="label"
         :placeholder="placeholder"
@@ -13,7 +16,7 @@
         v-model="currentCurrencyValue"
     >
         <template #append-inner>
-            <small class="text-field-append-text smaller">{{ currentCurrencyValue }}</small>
+            <small class="text-field-append-text smaller text-no-wrap" v-if="currentCurrencyValue !== ACCOUNT_CURRENCY_NOT_SET_VALUE">{{ currentCurrencyValue }}</small>
         </template>
 
         <template #item="{ props, internalItem }">
@@ -39,16 +42,24 @@ import { useI18n } from '@/locales/helpers.ts';
 
 import { NormalizedText } from '@/core/text.ts';
 import type { LocalizedCurrencyInfo } from '@/core/currency.ts';
+import { ACCOUNT_CURRENCY_NOT_SET_VALUE } from '@/consts/currency.ts';
+
+import type { ComponentDensity, InputVariant } from '@/lib/ui/desktop.ts';
 
 import {
     mdiCheck
 } from '@mdi/js';
 
 const props = defineProps<{
+    density?: ComponentDensity;
+    variant?: InputVariant;
     disabled?: boolean;
     label?: string;
     placeholder?: string;
+    withNotSet?: boolean;
+    allowedCurrencies?: string[];
     modelValue: string;
+    autoSize?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -57,7 +68,21 @@ const emit = defineEmits<{
 
 const { tt, getAllCurrencies } = useI18n();
 
-const allCurrencies = computed<LocalizedCurrencyInfo[]>(() => getAllCurrencies());
+const allCurrencies = computed<LocalizedCurrencyInfo[]>(() => {
+    const currencies = getAllCurrencies();
+
+    if (props.allowedCurrencies && props.allowedCurrencies.length > 0) {
+        const allowedCurrencies: Record<string, boolean> = {};
+
+        for (const currency of props.allowedCurrencies) {
+            allowedCurrencies[currency] = true;
+        }
+
+        return currencies.filter(currency => !!allowedCurrencies[currency.currencyCode]);
+    }
+
+    return currencies;
+});
 
 const currentCurrencyValue = computed<string | null>({
     get: () => props.modelValue,
@@ -85,3 +110,14 @@ function filterCurrency(value: string, query: string, item?: { value: unknown, r
         || NormalizedText.normalizeForSearch(item.raw.currencyCode).indexOf(normalizedFilterContent) >= 0;
 }
 </script>
+
+<style scoped>
+.currency-select-auto-size.v-autocomplete {
+    flex: 0 1 auto;
+    width: max-content;
+}
+
+.currency-select-auto-size.v-autocomplete :deep(.v-autocomplete__selection) {
+    max-width: calc(100% - 2px);
+}
+</style>

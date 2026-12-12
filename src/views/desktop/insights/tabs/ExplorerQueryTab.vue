@@ -23,7 +23,7 @@
                         <v-icon :icon="mdiTextBoxSearchOutline" size="20" />
                         <span class="query-name text-body-large ms-2" v-if="editingQuery !== element">{{ element.name || tt('format.misc.queryIndex', { index: formatNumberToLocalizedNumeralsWithoutDigitGrouping(index + 1) }) }}</span>
                         <div class="query-name-edit ms-2" v-if="editingQuery === element">
-                            <v-text-field autofocus type="text" density="compact" variant="underlined"
+                            <v-text-field autofocus type="text" autocomplete="off" density="compact" variant="underlined"
                                           :disabled="loading || disabled"
                                           :placeholder="tt('format.misc.queryIndex', { index: formatNumberToLocalizedNumeralsWithoutDigitGrouping(index + 1) })"
                                           v-text-field-auto-width="{ minWidth: 20, maxWidth: 300, auxSpanId: `query-name-aux-span-${index + 1}-${element.id}` }"
@@ -33,28 +33,28 @@
                             <span :id="`query-name-aux-span-${index + 1}-${element.id}`" />
                         </div>
                         <v-btn class="ms-2" density="compact" color="primary" variant="text"
-                               :icon="true" :disabled="loading || disabled"
+                               :aria-label="tt('Apply')" :disabled="loading || disabled" :icon="true"
                                @click="updateQueryName(element)"
                                v-if="editingQuery === element">
                             <v-icon :icon="mdiCheck" size="18" />
-                            <v-tooltip activator="parent">{{ tt('Update') }}</v-tooltip>
+                            <v-tooltip activator="parent">{{ tt('Apply') }}</v-tooltip>
                         </v-btn>
                         <v-btn class="ms-1" density="compact" color="default" variant="text"
-                               :icon="true" :disabled="loading || disabled"
+                               :aria-label="tt('Cancel')" :disabled="loading || disabled" :icon="true"
                                @click="cancelUpdateQueryName"
                                v-if="editingQuery === element">
                             <v-icon :icon="mdiClose" size="18" />
                             <v-tooltip activator="parent">{{ tt('Cancel') }}</v-tooltip>
                         </v-btn>
                         <v-btn class="ms-2" density="compact" color="default" variant="text"
-                               :icon="true" :disabled="loading || disabled || !!editingQuery"
+                               :aria-label="tt('Modify Query Name')" :disabled="loading || disabled || !!editingQuery" :icon="true"
                                @click="editingQueryName = element.name; editingQuery = element"
                                v-if="!editingQuery || editingQuery !== element">
                             <v-icon :icon="mdiPencilOutline" size="18" />
                             <v-tooltip activator="parent">{{ tt('Modify Query Name') }}</v-tooltip>
                         </v-btn>
                         <v-btn class="ms-1" density="compact" color="default" variant="text"
-                               :icon="true" :disabled="loading || disabled || !!editingQuery"
+                               :aria-label="tt('Duplicate')" :disabled="loading || disabled || !!editingQuery" :icon="true"
                                @click="duplicateQuery(element)"
                                v-if="!editingQuery || editingQuery !== element">
                             <v-icon :icon="mdiContentCopy" size="18" />
@@ -71,14 +71,14 @@
                             </template>
                         </v-switch>
                         <v-btn class="ms-2" density="compact" color="default" variant="text"
-                               :icon="true" :disabled="loading || disabled || !!editingQuery || queries.length < 1 || (queries.length === 1 && (!element.conditions || element.conditions.length < 1))"
+                               :aria-label="tt('Remove Query')" :disabled="loading || disabled || !!editingQuery || queries.length < 1 || (queries.length === 1 && (!element.conditions || element.conditions.length < 1))" :icon="true"
                                @click="removeQuery(element, index)">
                             <v-icon :icon="mdiClose" size="18" />
                             <v-tooltip activator="parent">{{ tt('Remove Query') }}</v-tooltip>
                         </v-btn>
                         <span class="ms-1 mb-1">
                             <v-icon :class="!loading && !disabled && !editingQuery && queries.length > 1 ? 'drag-handle' : 'disabled'"
-                                    :icon="mdiDrag"/>
+                                    :aria-label="tt('Drag to Reorder')" :icon="mdiDrag"/>
                             <v-tooltip activator="parent" v-if="!loading && !disabled && !editingQuery && queries.length > 1">{{ tt('Drag to Reorder') }}</v-tooltip>
                         </span>
                     </v-card-title>
@@ -97,7 +97,7 @@
                                 </div>
 
                                 <div v-else-if="element.conditions && element.conditions.length > 0 && !showExpression[element.id]">
-                                    <div :key="conditionIndex" v-for="(conditionWithRelation, conditionIndex) in element.conditions">
+                                    <div :key="conditionIndex" v-for="(conditionWithRelation, conditionIndex) in (element.conditions as TransactionExplorerConditionWithRelation[])">
                                         <div class="d-flex overflow-x-auto align-center gap-2 mb-3"
                                              :style="getConditionStyle(element, conditionIndex)"
                                              v-if="conditionWithRelation.relation !== TransactionExplorerConditionRelation.SubEnd">
@@ -136,6 +136,7 @@
                                                 density="compact"
                                                 item-title="name"
                                                 item-value="value"
+                                                :menu-props="{ contentClass: 'select-menu-large' }"
                                                 :disabled="loading || disabled || !!editingQuery"
                                                 :items="allTransactionExplorerConditionFields"
                                                 @update:model-value="updateConditionField(element, conditionIndex, TransactionExplorerConditionField.valueOf($event))"
@@ -147,6 +148,7 @@
                                                 density="compact"
                                                 item-title="name"
                                                 item-value="value"
+                                                :menu-props="{ contentClass: 'select-menu-medium' }"
                                                 :disabled="loading || disabled || !!editingQuery"
                                                 :items="getAllTransactionExplorerConditionOperators(conditionWithRelation.getSupportedOperators())"
                                                 v-model="conditionWithRelation.condition.operator"
@@ -161,7 +163,7 @@
                                                     :disabled="loading || disabled || !!editingQuery"
                                                     :placeholder="tt('None')"
                                                     :items="allAvailableDayOfWeekOptions"
-                                                    v-model="conditionWithRelation.condition.value"
+                                                    v-model="conditionWithRelation.condition.value as number[]"
                                                     v-if="conditionWithRelation.condition.field === TransactionExplorerConditionField.TransactionTimeDayOfWeek.value"
                                                 >
                                                     <template #item="{ props, internalItem }">
@@ -183,7 +185,7 @@
                                                     :disabled="loading || disabled || !!editingQuery"
                                                     :placeholder="tt('None')"
                                                     :items="allAvailableDayOfMonthOptions"
-                                                    v-model="conditionWithRelation.condition.value"
+                                                    v-model="conditionWithRelation.condition.value as number[]"
                                                     v-else-if="conditionWithRelation.condition.field === TransactionExplorerConditionField.TransactionTimeDayOfMonth.value"
                                                 >
                                                     <template #item="{ props, internalItem }">
@@ -205,7 +207,7 @@
                                                     :disabled="loading || disabled || !!editingQuery"
                                                     :placeholder="tt('None')"
                                                     :items="allAvailableMonthOfYearOptions"
-                                                    v-model="conditionWithRelation.condition.value"
+                                                    v-model="conditionWithRelation.condition.value as number[]"
                                                     v-else-if="conditionWithRelation.condition.field === TransactionExplorerConditionField.TransactionTimeMonthOfYear.value"
                                                 >
                                                     <template #item="{ props, internalItem }">
@@ -227,7 +229,7 @@
                                                     :disabled="loading || disabled || !!editingQuery"
                                                     :placeholder="tt('None')"
                                                     :items="allAvailableHourOfDayOptions"
-                                                    v-model="conditionWithRelation.condition.value"
+                                                    v-model="conditionWithRelation.condition.value as number[]"
                                                     v-else-if="conditionWithRelation.condition.field === TransactionExplorerConditionField.TransactionTimeHourOfDay.value"
                                                 >
                                                     <template #item="{ props, internalItem }">
@@ -254,7 +256,7 @@
                                                     />
                                                     <span class="ms-2 me-2"
                                                           v-if="conditionWithRelation.condition.operator === TransactionExplorerConditionOperator.MinuteOffsetBetween.value ||
-                                                                conditionWithRelation.condition.operator === TransactionExplorerConditionOperator.MinuteOffsetNotBetween.value">~</span>
+                                                                conditionWithRelation.condition.operator === TransactionExplorerConditionOperator.MinuteOffsetNotBetween.value">{{ tt('format.misc.rangeSeparator') }}</span>
                                                     <number-input density="compact"
                                                                   :disabled="loading || disabled || !!editingQuery"
                                                                   :min-value="WESTERNMOST_TIMEZONE_UTC_OFFSET"
@@ -278,7 +280,7 @@
                                                         { type: TransactionType.Income, displayName: tt('Income') },
                                                         { type: TransactionType.Transfer, displayName: tt('Transfer') }
                                                     ]"
-                                                    v-model="conditionWithRelation.condition.value"
+                                                    v-model="conditionWithRelation.condition.value as number[]"
                                                     v-else-if="conditionWithRelation.condition.field === TransactionExplorerConditionField.TransactionType.value"
                                                 >
                                                     <template #item="{ props, internalItem }">
@@ -344,7 +346,7 @@
                                                     />
                                                     <span class="ms-2 me-2"
                                                           v-if="conditionWithRelation.condition.operator === TransactionExplorerConditionOperator.Between.value ||
-                                                                conditionWithRelation.condition.operator === TransactionExplorerConditionOperator.NotBetween.value">~</span>
+                                                                conditionWithRelation.condition.operator === TransactionExplorerConditionOperator.NotBetween.value">{{ tt('format.misc.rangeSeparator') }}</span>
                                                     <amount-input density="compact"
                                                                   :currency="defaultCurrency"
                                                                   :disabled="loading || disabled || !!editingQuery"
@@ -363,7 +365,7 @@
                                                                         conditionWithRelation.condition.operator !== TransactionExplorerConditionOperator.LongitudeBetween.value &&
                                                                         conditionWithRelation.condition.operator !== TransactionExplorerConditionOperator.LongitudeNotBetween.value"
                                                     />
-                                                    <number-input density="compact"
+                                                    <number-input autocomplete="off" density="compact"
                                                                   :disabled="loading || disabled || !!editingQuery"
                                                                   :min-value="TransactionExplorerGeoLocationCondition.MIN_LATITUDE"
                                                                   :max-value="TransactionExplorerGeoLocationCondition.MAX_LATITUDE"
@@ -385,7 +387,7 @@
                                                           v-if="conditionWithRelation.condition.operator === TransactionExplorerConditionOperator.LatitudeBetween.value ||
                                                                 conditionWithRelation.condition.operator === TransactionExplorerConditionOperator.LatitudeNotBetween.value ||
                                                                 conditionWithRelation.condition.operator === TransactionExplorerConditionOperator.LongitudeBetween.value ||
-                                                                conditionWithRelation.condition.operator === TransactionExplorerConditionOperator.LongitudeNotBetween.value">~</span>
+                                                                conditionWithRelation.condition.operator === TransactionExplorerConditionOperator.LongitudeNotBetween.value">{{ tt('format.misc.rangeSeparator') }}</span>
                                                     <number-input density="compact"
                                                                   :disabled="loading || disabled || !!editingQuery"
                                                                   :min-value="TransactionExplorerGeoLocationCondition.MIN_LATITUDE"
@@ -408,6 +410,7 @@
 
                                                 <div class="d-flex w-100" v-else-if="conditionWithRelation.condition.field === TransactionExplorerConditionField.TransactionTag.value">
                                                     <v-text-field
+                                                        autocomplete="off"
                                                         disabled
                                                         persistent-placeholder
                                                         density="compact"
@@ -435,7 +438,7 @@
                                                                          conditionWithRelation.condition.operator === TransactionExplorerConditionOperator.IsEmpty.value || conditionWithRelation.condition.operator === TransactionExplorerConditionOperator.IsNotEmpty.value"
                                                 />
 
-                                                <v-text-field density="compact"
+                                                <v-text-field autocomplete="off" density="compact"
                                                               :disabled="loading || disabled || !!editingQuery"
                                                               :placeholder="tt('None')"
                                                               v-model="conditionWithRelation.condition.value"
@@ -444,10 +447,8 @@
                                                 />
                                             </div>
 
-                                            <v-btn color="default" density="compact"
-                                                   variant="text"
-                                                   :icon="true"
-                                                   :disabled="loading || disabled || !!editingQuery"
+                                            <v-btn color="default" density="compact" variant="text"
+                                                   :aria-label="tt('Remove Condition')" :disabled="loading || disabled || !!editingQuery" :icon="true"
                                                    @click="removeCondition(element, conditionIndex)">
                                                 <v-icon :icon="mdiClose" size="18" />
                                                 <v-tooltip activator="parent">{{ tt('Remove Condition') }}</v-tooltip>
@@ -466,10 +467,8 @@
                                     </div>
                                 </div>
                                 <div v-else-if="element.conditions && element.conditions.length > 0 && showExpression[element.id]">
-                                    <div class="w-100 code-container">
-                                        <v-textarea class="w-100 always-cursor-text mb-4" :readonly="true"
-                                                    :value="getExpression(element, index)"></v-textarea>
-                                    </div>
+                                    <v-textarea class="w-100 code-textarea always-cursor-text mb-4" :readonly="true"
+                                                :value="getExpression(element, index)"></v-textarea>
                                 </div>
 
                                 <v-btn class="px-2" density="comfortable" color="primary" variant="text"
@@ -500,17 +499,13 @@
                                      :selected-category-ids="isArray(currentCondition?.value) ? currentCondition?.value as string[] : []"
                                      v-model:show="showFilterTransactionCategoriesDialog"
                                      @settings:change="updateTransactionCategories" />
-
-    <snack-bar ref="snackbar" />
 </template>
 
 <script setup lang="ts">
 import AccountFilterSettingsDialog from '@/views/desktop/common/dialogs/AccountFilterSettingsDialog.vue';
 import CategoryFilterSettingsDialog from '@/views/desktop/common/dialogs/CategoryFilterSettingsDialog.vue';
 
-import SnackBar from '@/components/desktop/SnackBar.vue';
-
-import { ref, computed, useTemplateRef, watch } from 'vue';
+import { ref, computed, watch } from 'vue';
 
 import { useI18n } from '@/locales/helpers.ts';
 
@@ -519,6 +514,7 @@ import { useAccountsStore } from '@/stores/account.ts';
 import { useTransactionCategoriesStore } from '@/stores/transactionCategory.ts';
 import { useTransactionTagsStore } from '@/stores/transactionTag.ts';
 import { useExplorersStore } from '@/stores/explorer.ts';
+import { useDesktopPageStore } from '@/stores/desktopPage.ts';
 
 import { type NameValue, type TypeAndDisplayName, values } from '@/core/base.ts';
 import { AccountType } from '@/core/account.ts';
@@ -535,6 +531,7 @@ import {
 } from '@/consts/timezone.ts';
 
 import {
+    type TransactionExplorerConditionWithRelation,
     type TransactionExplorerCondition,
     TransactionExplorerQuery,
     TransactionExplorerGeoLocationCondition
@@ -565,8 +562,6 @@ interface ExplorerQueryTabProps {
     disabled?: boolean;
 }
 
-type SnackBarType = InstanceType<typeof SnackBar>;
-
 const props = defineProps<ExplorerQueryTabProps>();
 
 const {
@@ -586,8 +581,7 @@ const accountsStore = useAccountsStore();
 const transactionCategoriesStore = useTransactionCategoriesStore();
 const transactionTagsStore = useTransactionTagsStore();
 const explorersStore = useExplorersStore();
-
-const snackbar = useTemplateRef<SnackBarType>('snackbar');
+const desktopPageStore = useDesktopPageStore();
 
 const currentCondition = ref<TransactionExplorerCondition | undefined>(undefined);
 const showExpression = ref<Record<string, boolean>>({});
@@ -883,7 +877,7 @@ function getExpression(query: TransactionExplorerQuery, queryIndex: number): str
         return query.toExpression(transactionCategoriesStore.allTransactionCategoriesMap, accountsStore.allAccountsMap, transactionTagsStore.allTransactionTagsMap);
     } catch (ex) {
         logger.error('failed to generate expression for exploration query#' + queryIndex, ex);
-        snackbar.value?.showError(tt('Failed to generate expression'));
+        desktopPageStore.addErrorToast(tt('Failed to generate expression'));
         return tt('Failed to generate expression');
     }
 }

@@ -1,11 +1,11 @@
 <template>
-    <v-dialog width="800" :persistent="displayOrderModified" v-model="showState" @update:model-value="!showState && close()">
+    <v-dialog width="800" :persistent="loading || updating || displayOrderModified" v-model="showState" @update:model-value="!showState && close()">
         <one-column-dialog-layout content-class="pa-0" :disabled="loading || updating"
                                   :title="tt('Change Exploration Display Order')" :cancel-button-title="tt('Close')"
                                   @cancel="close">
             <template #after-title>
-                <v-btn density="compact" color="default" variant="text"
-                       class="ms-2" :icon="true" :disabled="loading || updating"
+                <v-btn density="compact" color="default" variant="text" class="ms-2"
+                       :aria-label="tt('Refresh')" :icon="true" :disabled="loading || updating"
                        :loading="loading" @click="reload">
                     <template #loader>
                         <v-progress-circular indeterminate size="20"/>
@@ -13,8 +13,9 @@
                     <v-icon :icon="mdiRefresh" size="22" />
                     <v-tooltip activator="parent">{{ tt('Refresh') }}</v-tooltip>
                 </v-btn>
-                <v-btn density="compact" color="primary" variant="text" class="ms-1" :icon="true"
-                       :disabled="loading || updating || !displayOrderModified" @click="saveDisplayOrder">
+                <v-btn density="compact" color="primary" variant="text" class="ms-1"
+                       :aria-label="tt('Save Display Order')" :disabled="loading || updating || !displayOrderModified" :icon="true"
+                       @click="saveDisplayOrder">
                     <v-icon :icon="mdiCheck" size="22" />
                     <v-tooltip activator="parent">{{ tt('Save Display Order') }}</v-tooltip>
                 </v-btn>
@@ -22,7 +23,7 @@
 
             <template #toolbar>
                 <v-btn density="comfortable" color="default" variant="text" class="ms-2"
-                       :disabled="loading || updating" :icon="true">
+                       :aria-label="tt('More')" :disabled="loading || updating" :icon="true">
                     <v-icon :icon="mdiDotsVertical" size="22" />
                     <v-menu activator="parent">
                         <v-list>
@@ -86,7 +87,7 @@
 
                                         <span class="ms-2">
                                             <v-icon :class="!loading && !updating && !noAvailableExploration ? 'drag-handle' : 'disabled'"
-                                                    :icon="mdiDrag"/>
+                                                    :aria-label="tt('Drag to Reorder')" :icon="mdiDrag"/>
                                             <v-tooltip activator="parent" v-if="!loading && !updating && !noAvailableExploration && hoveredExplorationId === element.id">{{ tt('Drag to Reorder') }}</v-tooltip>
                                         </span>
                                     </div>
@@ -98,18 +99,15 @@
             </template>
         </one-column-dialog-layout>
     </v-dialog>
-
-    <snack-bar ref="snackbar" />
 </template>
 
 <script setup lang="ts">
-import SnackBar from '@/components/desktop/SnackBar.vue';
-
-import { ref, computed, useTemplateRef } from 'vue';
+import { ref, computed } from 'vue';
 
 import { useI18n } from '@/locales/helpers.ts';
 
 import { useExplorersStore } from '@/stores/explorer.ts';
+import { useDesktopPageStore } from '@/stores/desktopPage.ts';
 
 import { type InsightsExplorerBasicInfo } from '@/models/explorer.ts';
 
@@ -122,15 +120,12 @@ import {
     mdiDrag
 } from '@mdi/js';
 
-type SnackBarType = InstanceType<typeof SnackBar>;
-
 const { tt } = useI18n();
 
 const explorersStore = useExplorersStore();
+const desktopPageStore = useDesktopPageStore();
 
 let resolveFunc: (() => void) | null = null;
-
-const snackbar = useTemplateRef<SnackBarType>('snackbar');
 
 const showState = ref<boolean>(false);
 const loading = ref<boolean>(true);
@@ -166,7 +161,7 @@ function open(): Promise<void> {
         loading.value = false;
 
         if (!error.processed) {
-            snackbar.value?.showError(error);
+            desktopPageStore.addErrorToast(error);
         }
     });
 
@@ -184,7 +179,7 @@ function reload(): void {
         loading.value = false;
         displayOrderModified.value = false;
 
-        snackbar.value?.showMessage('Exploration list has been updated');
+        desktopPageStore.addToast('Exploration list has been updated');
     }).catch(error => {
         loading.value = false;
 
@@ -193,7 +188,7 @@ function reload(): void {
         }
 
         if (!error.processed) {
-            snackbar.value?.showError(error);
+            desktopPageStore.addErrorToast(error);
         }
     });
 }
@@ -213,7 +208,7 @@ function hide(exploration: InsightsExplorerBasicInfo, hidden: boolean): void {
         explorationHiding.value[exploration.id] = false;
 
         if (!error.processed) {
-            snackbar.value?.showError(error);
+            desktopPageStore.addErrorToast(error);
         }
     });
 }
@@ -232,7 +227,7 @@ function saveDisplayOrder(): void {
         loading.value = false;
 
         if (!error.processed) {
-            snackbar.value?.showError(error);
+            desktopPageStore.addErrorToast(error);
         }
     });
 }
@@ -254,7 +249,7 @@ function onMove(event: { moved: { element: { id: string }; oldIndex: number; new
     const moveEvent = event.moved;
 
     if (!moveEvent.element || !moveEvent.element.id) {
-        snackbar.value?.showMessage('Unable to move exploration');
+        desktopPageStore.addToast('Unable to move exploration');
         return;
     }
 
@@ -265,7 +260,7 @@ function onMove(event: { moved: { element: { id: string }; oldIndex: number; new
     }).then(() => {
         displayOrderModified.value = true;
     }).catch(error => {
-        snackbar.value?.showError(error);
+        desktopPageStore.addErrorToast(error);
     });
 }
 

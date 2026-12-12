@@ -4,7 +4,7 @@
                                   :title="tt(title)" :cancel-button-title="tt('Cancel')"
                                   @cancel="cancel">
             <template #toolbar>
-                <v-text-field class="mx-2" density="compact"
+                <v-text-field class="mx-2" autocomplete="off" density="compact"
                               :disabled="loading || !hasAnyAvailableCategory"
                               :prepend-inner-icon="mdiMagnify"
                               :placeholder="tt('Find category')"
@@ -14,7 +14,7 @@
                        :disabled="!hasAnyAvailableCategory" @click="save">{{ tt(applyText) }}</v-btn>
 
                 <v-btn density="compact" color="default" variant="text" class="ms-2"
-                       :disabled="loading || !hasAnyAvailableCategory" :icon="true">
+                       :aria-label="tt('More')" :disabled="loading || !hasAnyAvailableCategory" :icon="true">
                     <v-icon :icon="mdiDotsVertical" />
                     <v-menu activator="parent">
                         <v-list>
@@ -53,7 +53,8 @@
                 </div>
 
                 <div v-else-if="!loading">
-                    <v-expansion-panels class="category-types" multiple v-model="expandCategoryTypes">
+                    <v-expansion-panels class="category-types" multiple v-model="expandCategoryTypes"
+                                        @click="focusParentWhenClicked($event, 'v-list', '.v-card-text')">
                         <v-expansion-panel :key="categoryType"
                                            :value="parseInt(categoryType) as CategoryType"
                                            class="border"
@@ -114,14 +115,11 @@
             </template>
         </one-column-dialog-layout>
 
-        <snack-bar ref="snackbar" />
     </v-dialog>
 </template>
 
 <script setup lang="ts">
-import SnackBar from '@/components/desktop/SnackBar.vue';
-
-import { ref, computed, useTemplateRef, watch } from 'vue';
+import { ref, computed, watch } from 'vue';
 
 import { useI18n } from '@/locales/helpers.ts';
 import {
@@ -130,6 +128,7 @@ import {
 } from '@/views/base/settings/CategoryFilterSettingPageBase.ts';
 
 import { useTransactionCategoriesStore } from '@/stores/transactionCategory.ts';
+import { useDesktopPageStore } from '@/stores/desktopPage.ts';
 
 import { CategoryType } from '@/core/category.ts';
 import type { TransactionCategory } from '@/models/transaction_category.ts';
@@ -143,6 +142,7 @@ import {
     isSubCategoriesAllChecked,
     isSubCategoriesHasButNotAllChecked
 } from '@/lib/category.ts';
+import { focusParentWhenClicked } from '@/lib/ui/desktop.ts';
 
 import {
     mdiMagnify,
@@ -153,8 +153,6 @@ import {
     mdiEyeOffOutline,
     mdiDotsVertical
 } from '@mdi/js';
-
-type SnackBarType = InstanceType<typeof SnackBar>;
 
 const props = defineProps<{
     type: CategoryFilterType;
@@ -186,11 +184,10 @@ const {
     getCategoryTypeName,
     loadFilterCategoryIds,
     saveFilterCategoryIds
-} = useCategoryFilterSettingPageBase(props.type, props.categoryTypes, props.selectedCategoryIds);
+} = useCategoryFilterSettingPageBase(props.type, props.categoryTypes);
 
 const transactionCategoriesStore = useTransactionCategoriesStore();
-
-const snackbar = useTemplateRef<SnackBarType>('snackbar');
+const desktopPageStore = useDesktopPageStore();
 
 const expandCategoryTypes = ref<CategoryType[]>([
     CategoryType.Income,
@@ -209,14 +206,14 @@ function init(): void {
     }).then(() => {
         loading.value = false;
 
-        if (!loadFilterCategoryIds()) {
-            snackbar.value?.showError('Parameter Invalid');
+        if (!loadFilterCategoryIds(props.selectedCategoryIds)) {
+            desktopPageStore.addErrorToast('Parameter Invalid');
         }
     }).catch(error => {
         loading.value = false;
 
         if (!error.processed) {
-            snackbar.value?.showError(error);
+            desktopPageStore.addErrorToast(error);
         }
     });
 }
@@ -276,7 +273,7 @@ function cancel(): void {
 
 watch(() => props.show, (newValue) => {
     if (newValue) {
-        loadFilterCategoryIds();
+        loadFilterCategoryIds(props.selectedCategoryIds);
         showHidden.value = false;
         filterContent.value = '';
     }
@@ -295,4 +292,3 @@ init();
     margin-top: 1rem;
 }
 </style>
-

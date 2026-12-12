@@ -68,25 +68,7 @@
 
             <f7-list-item :title="tt('Exchange Rates Data')" :after="exchangeRatesLastUpdateDate" link="/exchange_rates"></f7-list-item>
 
-            <f7-list-item>
-                <template #after-title>
-                    {{ tt('Auto-update Exchange Rates Data') }}
-                </template>
-                <template #after>
-                    <f7-toggle :checked="isAutoUpdateExchangeRatesData" @toggle:change="isAutoUpdateExchangeRatesData = $event"></f7-toggle>
-                </template>
-            </f7-list-item>
-
-            <f7-list-item>
-                <template #after-title>
-                    {{ tt('Show Account Balance') }}
-                </template>
-                <template #after>
-                    <f7-toggle :checked="showAccountBalance" @toggle:change="showAccountBalance = $event"></f7-toggle>
-                </template>
-            </f7-list-item>
-
-            <f7-list-item :title="tt('Page Settings')" link="/settings/page"></f7-list-item>
+            <f7-list-item :title="tt('Preferences')" link="/settings/preferences"></f7-list-item>
             <f7-list-item :title="tt('Statistics Settings')" link="/statistic/settings"></f7-list-item>
             <f7-list-item :title="tt('Settings Sync')" link="/settings/sync"></f7-list-item>
 
@@ -141,7 +123,7 @@ const props = defineProps<{
 
 const { tt, formatDateTimeToLongDate, initLocale } = useI18n();
 const { showToast, showConfirm } = useI18nUIComponents();
-const { allThemes, allTimezones, timeZone, isAutoUpdateExchangeRatesData, showAccountBalance } = useAppSettingPageBase();
+const { allThemes, allTimezones, timeZone } = useAppSettingPageBase();
 
 const rootStore = useRootStore();
 const settingsStore = useSettingsStore();
@@ -219,17 +201,17 @@ function logout(): void {
         showLoading(() => logouting.value);
 
         rootStore.logout().then(() => {
-            logouting.value = false;
-            hideLoading();
-
             settingsStore.clearAppSettings();
 
-            const localeDefaultSettings = initLocale(userStore.currentUserLanguage, settingsStore.appSettings.timeZone);
-            settingsStore.updateLocalizedDefaultSettings(localeDefaultSettings);
+            initLocale(userStore.currentUserLanguage, settingsStore.appSettings.timeZone).then(localeDefaultSettings => {
+                settingsStore.updateLocalizedDefaultSettings(localeDefaultSettings);
+            }).finally(() => {
+                logouting.value = false;
+                hideLoading();
 
-            setExpenseAndIncomeAmountColor(userStore.currentUserExpenseAmountColor, userStore.currentUserIncomeAmountColor);
-
-            props.f7router.navigate('/');
+                setExpenseAndIncomeAmountColor(userStore.currentUserExpenseAmountColor, userStore.currentUserIncomeAmountColor);
+                props.f7router.navigate('/');
+            });
         }).catch(error => {
             logouting.value = false;
             hideLoading();

@@ -32,7 +32,7 @@ func (s *DataStore) ListAuditLogs(c core.Context, scope core.EnterpriseScope, li
 		sess = sess.And("book_id = ?", scope.BookId)
 	}
 	logs := make([]*models.AuditLog, 0, limit)
-	err := sess.Desc("occurred_unix_time").Limit(limit).Find(&logs)
+	err := sess.OrderBy("occurred_unix_time DESC").Limit(limit).Find(&logs)
 	return logs, err
 }
 

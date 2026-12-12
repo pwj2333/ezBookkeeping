@@ -38,6 +38,7 @@ import { VSelect } from 'vuetify/components/VSelect';
 import { VSkeletonLoader } from 'vuetify/components/VSkeletonLoader';
 import { VSlideGroup, VSlideGroupItem } from 'vuetify/components/VSlideGroup';
 import { VSnackbar } from 'vuetify/components/VSnackbar';
+import { VSnackbarQueue } from 'vuetify/components/VSnackbarQueue';
 import { VSwitch } from 'vuetify/components/VSwitch';
 import { VTabs, VTab } from 'vuetify/components/VTabs';
 import { VTable } from 'vuetify/components/VTable';
@@ -64,11 +65,11 @@ import {
     TreemapChart,
     SunburstChart,
     HeatmapChart,
-    SankeyChart
+    SankeyChart,
+    CustomChart as CustomChartComponent
 } from 'echarts/charts';
 import {
     GridComponent,
-    CalendarComponent,
     TooltipComponent,
     LegendComponent,
     VisualMapComponent
@@ -96,12 +97,14 @@ import TransactionCalendar from '@/components/common/TransactionCalendar.vue';
 import MainPageLayout from '@/components/desktop/MainPageLayout.vue';
 import OneColumnDialogLayout from '@/components/desktop/OneColumnDialogLayout.vue';
 import TwoColumnDialogLayout from '@/components/desktop/TwoColumnDialogLayout.vue';
+import AuthIllustration from '@/components/desktop/AuthIllustration.vue';
 import ItemIcon from '@/components/desktop/ItemIcon.vue';
 import ToggleButton from '@/components/desktop/ToggleButton.vue';
 import BtnVerticalGroup from '@/components/desktop/BtnVerticalGroup.vue';
 import NumberInput from '@/components/desktop/NumberInput.vue';
 import AmountInput from '@/components/desktop/AmountInput.vue';
 import AmountInputDialog from '@/components/desktop/AmountInputDialog.vue';
+import AmountFilterInput from '@/components/desktop/AmountFilterInput.vue';
 import LanguageSelect from '@/components/desktop/LanguageSelect.vue';
 import LanguageSelectButton from '@/components/desktop/LanguageSelectButton.vue';
 import CurrencySelect from '@/components/desktop/CurrencySelect.vue';
@@ -115,6 +118,8 @@ import TransactionTagAutoComplete from '@/components/desktop/TransactionTagAutoC
 import ScheduleFrequencySelect from '@/components/desktop/ScheduleFrequencySelect.vue';
 import StepsBar from '@/components/desktop/StepsBar.vue';
 import ConfirmDialog from '@/components/desktop/ConfirmDialog.vue';
+import CodeEditor from '@/components/desktop/CodeEditor.vue';
+import DataExportDialog from '@/components/desktop/DataExportDialog.vue';
 import JsonImportDialog from '@/components/desktop/JsonImportDialog.vue';
 import JsonExportDialog from '@/components/desktop/JsonExportDialog.vue';
 import SnackBar from '@/components/desktop/SnackBar.vue';
@@ -126,6 +131,7 @@ import HierarchyChart from '@/components/desktop/HierarchyChart.vue';
 import HeatMapChart from '@/components/desktop/HeatMapChart.vue';
 import CalendarHeatMapChart from '@/components/desktop/CalendarHeatMapChart.vue';
 import DateRangeCalendarHeatMapChart from '@/components/desktop/DateRangeCalendarHeatMapChart.vue';
+import CustomChart from '@/components/desktop/CustomChart.vue';
 import RenameDialog from '@/components/desktop/RenameDialog.vue';
 import DateRangeSelectionDialog from '@/components/desktop/DateRangeSelectionDialog.vue';
 import MonthSelectionDialog from '@/components/desktop/MonthSelectionDialog.vue';
@@ -203,6 +209,7 @@ const vuetify = createVuetify({
         VSlideGroup,
         VSlideGroupItem,
         VSnackbar,
+        VSnackbarQueue,
         VSwitch,
         VTabs,
         VTab,
@@ -288,6 +295,10 @@ const vuetify = createVuetify({
             size: 40
         },
         VSnackbar: {
+            timeout: 3000,
+            zIndex: 9000
+        },
+        VSnackbarQueue: {
             timeout: 3000,
             zIndex: 9000
         },
@@ -524,7 +535,16 @@ const vuetify = createVuetify({
 // key is in the original i18n text of vuetify (in vuetify/lib/locale/en.js), value is the text in the ezBookkeeping i18n files
 const vuetifyI18nTextKeyMap: Record<string, string> = {
     'open': 'Open',
-    'close': 'Close'
+    'close': 'Close',
+    'loading': 'Loading...',
+    'noDataText': 'No data',
+    'input.clear': 'Clear',
+    'pagination.ariaLabel.root': 'Pagination Navigation',
+    'pagination.ariaLabel.next': 'Next Page',
+    'pagination.ariaLabel.previous': 'Previous Page',
+    'colorPicker.ariaLabel.eyedropper': 'Select color with eyedropper',
+    'colorPicker.ariaLabel.hueSlider': 'Hue',
+    'colorPicker.ariaLabel.hexInput': 'HEX value'
 }
 
 echarts.use([
@@ -540,8 +560,8 @@ echarts.use([
     SunburstChart,
     HeatmapChart,
     SankeyChart,
+    CustomChartComponent,
     GridComponent,
-    CalendarComponent,
     TooltipComponent,
     LegendComponent,
     VisualMapComponent
@@ -565,12 +585,14 @@ app.component('TransactionCalendar', TransactionCalendar);
 app.component('MainPageLayout', MainPageLayout);
 app.component('OneColumnDialogLayout', OneColumnDialogLayout);
 app.component('TwoColumnDialogLayout', TwoColumnDialogLayout);
+app.component('AuthIllustration', AuthIllustration);
 app.component('ItemIcon', ItemIcon);
 app.component('ToggleButton', ToggleButton);
 app.component('BtnVerticalGroup', BtnVerticalGroup);
 app.component('NumberInput', NumberInput);
 app.component('AmountInput', AmountInput);
 app.component('AmountInputDialog', AmountInputDialog);
+app.component('AmountFilterInput', AmountFilterInput);
 app.component('LanguageSelect', LanguageSelect);
 app.component('LanguageSelectButton', LanguageSelectButton);
 app.component('CurrencySelect', CurrencySelect);
@@ -584,6 +606,8 @@ app.component('TransactionTagAutoComplete', TransactionTagAutoComplete);
 app.component('ScheduleFrequencySelect', ScheduleFrequencySelect);
 app.component('StepsBar', StepsBar);
 app.component('ConfirmDialog', ConfirmDialog);
+app.component('CodeEditor', CodeEditor);
+app.component('DataExportDialog', DataExportDialog);
 app.component('JsonImportDialog', JsonImportDialog);
 app.component('JsonExportDialog', JsonExportDialog);
 app.component('SnackBar', SnackBar);
@@ -595,6 +619,7 @@ app.component('HierarchyChart', HierarchyChart);
 app.component('HeatMapChart', HeatMapChart);
 app.component('CalendarHeatMapChart', CalendarHeatMapChart);
 app.component('DateRangeCalendarHeatMapChart', DateRangeCalendarHeatMapChart);
+app.component('CustomChart', CustomChart);
 app.component('RenameDialog', RenameDialog);
 app.component('DateRangeSelectionDialog', DateRangeSelectionDialog);
 app.component('MonthSelectionDialog', MonthSelectionDialog);

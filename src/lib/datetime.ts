@@ -2,7 +2,7 @@ import moment from 'moment-timezone';
 import { type unitOfTime } from 'moment/moment';
 import 'moment-timezone/moment-timezone-utils';
 
-import jalaali, { type JalaaliDateObject } from 'jalaali-js';
+import { type JalaaliDate, toJalaali } from 'jalaali-js';
 
 import {
     itemAndIndex
@@ -30,6 +30,7 @@ import {
     type TimeDifference,
     type RecentMonthDateRange,
     type LocalizedRecentMonthDateRange,
+    type CalendarGridData,
     type WeekDayValue,
     type DateFormat,
     type TimeFormat,
@@ -127,7 +128,7 @@ class MomentDateTime implements DateTime {
 
     private readonly instance: moment.Moment;
     private chineseDateInfo?: ChineseYearMonthDayInfo | undefined = undefined;
-    private persianDateInfo?: JalaaliDateObject | undefined = undefined;
+    private persianDateInfo?: JalaaliDate | undefined = undefined;
 
     private constructor(instance: moment.Moment) {
         this.instance = instance;
@@ -331,6 +332,12 @@ class MomentDateTime implements DateTime {
         return MomentDateTime.of(this.instance.clone().subtract(amount, unit));
     }
 
+    public getDayDifference(dateTime: DateTime): number {
+        const startDate = this.instance.clone().startOf('day');
+        const endDate = this.instance.clone().add(dateTime.getUnixTime() - this.getUnixTime(), 'seconds').startOf('day');
+        return endDate.diff(startDate, 'days');
+    }
+
     public set(value: DateTimeSetObject): DateTime {
         return MomentDateTime.of(this.instance.clone().set({
             year: value.year,
@@ -434,9 +441,9 @@ class MomentDateTime implements DateTime {
         return this.chineseDateInfo;
     }
 
-    private getPersianDateInfo(): JalaaliDateObject {
+    private getPersianDateInfo(): JalaaliDate {
         if (!this.persianDateInfo) {
-            this.persianDateInfo = jalaali.toJalaali(this.instance.year(), this.instance.month() + 1, this.instance.date());
+            this.persianDateInfo = toJalaali(this.instance.year(), this.instance.month() + 1, this.instance.date());
         }
 
         return this.persianDateInfo;
@@ -468,7 +475,7 @@ class MomentDateTime implements DateTime {
 }
 
 export function getAllowedYearRange(): [number, number] {
-    return [2000, moment().year() + 1];
+    return [2000, moment().year() + 5];
 }
 
 export function isYear0BasedMonthValid(year: number, month0base: number): boolean {
@@ -477,6 +484,14 @@ export function isYear0BasedMonthValid(year: number, month0base: number): boolea
     }
 
     return year > 0 && month0base >= 0 && month0base <= 11;
+}
+
+export function isYear1BasedMonthValid(year: number, month1base: number): boolean {
+    if (!isNumber(year) || !isNumber(month1base)) {
+        return false;
+    }
+
+    return year > 0 && month1base >= 1 && month1base <= 12;
 }
 
 export function getYear0BasedMonthObjectFromUnixTime(unixTime: number): Year0BasedMonth {
@@ -509,6 +524,30 @@ export function getYear0BasedMonthObjectFromString(yearMonth: TextualYearMonth |
     return {
         year: year,
         month0base: month0base
+    };
+}
+
+export function getYear1BasedMonthObjectFromString(yearMonth: TextualYearMonth | ''): Year1BasedMonth | null {
+    if (!isString(yearMonth)) {
+        return null;
+    }
+
+    const items = yearMonth.split('-');
+
+    if (items.length !== 2) {
+        return null;
+    }
+
+    const year = parseInt(items[0] as string);
+    const month1base = parseInt(items[1] as string);
+
+    if (!isYear1BasedMonthValid(year, month1base)) {
+        return null;
+    }
+
+    return {
+        year: year,
+        month1base: month1base
     };
 }
 
@@ -768,9 +807,9 @@ export function getUnixTimeAfterUnixTime(unixTime: number, amount: number, unit:
 }
 
 export function getDayDifference(yearMonthDay1: YearMonthDay, yearMonthDay2: YearMonthDay): number {
-    const date1 = moment().set({ year: yearMonthDay1.year, month: yearMonthDay1.month - 1, date: yearMonthDay1.day, hour: 0, minute: 0, second: 0, millisecond: 0 });
-    const date2 = moment().set({ year: yearMonthDay2.year, month: yearMonthDay2.month - 1, date: yearMonthDay2.day, hour: 0, minute: 0, second: 0, millisecond: 0 });
-    return date2.diff(date1, 'days');
+    const date1 = MomentDateTime.ofFullDateTime(yearMonthDay1.year, yearMonthDay1.month, yearMonthDay1.day, 0, 0, 0, 0);
+    const date2 = MomentDateTime.ofFullDateTime(yearMonthDay2.year, yearMonthDay2.month, yearMonthDay2.day, 0, 0, 0, 0);
+    return date1.getDayDifference(date2);
 }
 
 export function getTimeDifferenceHoursAndMinutes(timeDifferenceInMinutes: number): TimeDifference {
@@ -1144,17 +1183,20 @@ export function getAllBillingCyclesStartAndEndUnixTimes(startUnixTime: number, e
     while (unixTime <= endUnixTime) {
         const currentDateTime = parseDateTimeFromUnixTime(unixTime);
         let currentBillingCycleMinDateTime: DateTime;
+        let currentBillingCycleMaxDateTime: DateTime;
 
         if (currentDateTime.getGregorianCalendarDay() > statementDate) {
             const currentMonthMinDateTime = getMonthFirstDateTimeBySpecifiedUnixTime(unixTime);
+            const nextMonthMinDateTime = currentMonthMinDateTime.add(1, 'months');
             currentBillingCycleMinDateTime = currentMonthMinDateTime.add(statementDate, 'days');
+            currentBillingCycleMaxDateTime = nextMonthMinDateTime.add(statementDate, 'days').subtract(1, 'seconds');
         } else {
             const currentMonthMinDateTime = getMonthFirstDateTimeBySpecifiedUnixTime(unixTime);
             const previousMonthMinDateTime = currentMonthMinDateTime.add(-1, 'months');
             currentBillingCycleMinDateTime = previousMonthMinDateTime.add(statementDate, 'days');
+            currentBillingCycleMaxDateTime = currentMonthMinDateTime.add(statementDate, 'days').subtract(1, 'seconds');
         }
 
-        const currentBillingCycleMaxDateTime = currentBillingCycleMinDateTime.add(1, 'months').subtract(1, 'seconds');
         const yearMonth: Year0BasedMonth = {
             year: currentBillingCycleMaxDateTime.getGregorianCalendarYear(),
             month0base: currentBillingCycleMaxDateTime.getGregorianCalendarMonth() - 1
@@ -1205,11 +1247,14 @@ export function getShiftedDateRange(minTime: number, maxTime: number, scale: num
     const firstDayOfMonth = minDateTime.clone().startOf('month');
     const lastDayOfMonth = maxDateTime.clone().endOf('month');
 
+    const isMinTimeStartOfDay = minDateTime.clone().startOf('day').unix() === minDateTime.unix();
+    const isMaxTimeEndOfDay = maxDateTime.clone().endOf('day').unix() === maxDateTime.unix();
+
     // check whether the date range matches full months
     if (firstDayOfMonth.unix() === minDateTime.unix() && lastDayOfMonth.unix() === maxDateTime.unix()) {
         const months = maxDateTime.year() * 12 + (maxDateTime.month() + 1) - minDateTime.year() * 12 - (minDateTime.month() + 1) + 1;
-        const newMinDateTime = minDateTime.add(months * scale, 'months');
-        const newMaxDateTime = newMinDateTime.clone().add(months, 'months').subtract(1, 'seconds');
+        const newMinDateTime = minDateTime.add(months * scale, 'months').startOf('day');
+        const newMaxDateTime = newMinDateTime.clone().add(months, 'months').startOf('day').subtract(1, 'seconds');
 
         return {
             minTime: newMinDateTime.unix(),
@@ -1217,11 +1262,41 @@ export function getShiftedDateRange(minTime: number, maxTime: number, scale: num
         };
     }
 
-    // check whether the date range matches one full year
-    if (minDateTime.clone().add(1, 'years').subtract(1, 'seconds').unix() === maxDateTime.unix() ||
-        maxDateTime.clone().subtract(1, 'years').add(1, 'seconds').unix() === minDateTime.unix()) {
-        const newMinDateTime = minDateTime.add(1 * scale, 'years');
-        const newMaxDateTime = maxDateTime.add(1 * scale, 'years');
+    // check whether the date range matches one full year or month
+    for (const unit of ['years', 'months'] as const) {
+        const isMinAnchored = minDateTime.clone().add(1, unit).subtract(1, 'seconds').unix() === maxDateTime.unix();
+
+        if (!isMinAnchored && maxDateTime.clone().subtract(1, unit).add(1, 'seconds').unix() !== minDateTime.unix()) {
+            continue;
+        }
+
+        let newMinDateTime = minDateTime.clone();
+        let newMaxDateTime = maxDateTime.clone();
+
+        for (let i = 0; i < Math.abs(scale); i++) {
+            if (scale > 0) {
+                newMinDateTime = newMaxDateTime.clone().add(1, 'seconds');
+
+                if (isMinTimeStartOfDay) {
+                    newMinDateTime.startOf('day');
+                }
+
+                newMaxDateTime = newMinDateTime.clone().add(1, unit);
+
+                if (isMinTimeStartOfDay && isMaxTimeEndOfDay) {
+                    newMaxDateTime.startOf('day');
+                }
+
+                newMaxDateTime.subtract(1, 'seconds');
+            } else {
+                newMaxDateTime = newMinDateTime.clone().subtract(1, 'seconds');
+                newMinDateTime = newMinDateTime.clone().subtract(1, unit);
+
+                if (isMinTimeStartOfDay) {
+                    newMinDateTime.startOf('day');
+                }
+            }
+        }
 
         return {
             minTime: newMinDateTime.unix(),
@@ -1229,11 +1304,11 @@ export function getShiftedDateRange(minTime: number, maxTime: number, scale: num
         };
     }
 
-    // check whether the date range matches one full month
-    if (minDateTime.clone().add(1, 'months').subtract(1, 'seconds').unix() === maxDateTime.unix() ||
-        maxDateTime.clone().subtract(1, 'months').add(1, 'seconds').unix() === minDateTime.unix()) {
-        const newMinDateTime = minDateTime.add(1 * scale, 'months');
-        const newMaxDateTime = maxDateTime.add(1 * scale, 'months');
+    // check whether the date range matches full days
+    if (isMinTimeStartOfDay && isMaxTimeEndOfDay) {
+        const days = maxDateTime.diff(minDateTime, 'days') + 1;
+        const newMinDateTime = minDateTime.add(days * scale, 'days').startOf('day');
+        const newMaxDateTime = newMinDateTime.clone().add(days, 'days').startOf('day').subtract(1, 'seconds');
 
         return {
             minTime: newMinDateTime.unix(),
@@ -1765,5 +1840,34 @@ export function getFiscalYearTimeRangeFromYear(year: number, fiscalYearStartValu
         year: fiscalYear,
         minUnixTime: fiscalYearStartUnixTime,
         maxUnixTime: fiscalYearEndUnixTime,
+    };
+}
+
+export function generateCalendarGridData(startUnixTime: number, endUnixTime: number, firstDayOfWeek: WeekDayValue): CalendarGridData {
+    const startDate = parseDateTimeFromUnixTime(startUnixTime);
+    const endDate = parseDateTimeFromUnixTime(endUnixTime);
+    const offset = startDate.getWeekDay().getDisplayOrder(firstDayOfWeek);
+    const dayCount = startDate.getDayDifference(endDate) + 1;
+    const weekCount = Math.ceil((offset + dayCount) / 7);
+    const weeks: number[] = [];
+    const datePositions: Record<string, [number, number]> = {};
+    const data: [number, number, number][] = [];
+
+    for (let week = 0; week < weekCount; week++) {
+        weeks.push(week);
+    }
+
+    for (let index = 0; index < dayCount; index++) {
+        const date = startDate.add(index, 'days').getGregorianCalendarYearDashMonthDashDay();
+        const week = Math.floor((offset + index) / 7);
+        const day = (offset + index) % 7;
+        datePositions[date] = [week, day];
+        data.push([week, day, 0]);
+    }
+
+    return {
+        weeks: weeks,
+        datePositions: datePositions,
+        data: data
     };
 }

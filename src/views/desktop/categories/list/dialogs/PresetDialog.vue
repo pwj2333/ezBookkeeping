@@ -1,5 +1,5 @@
 <template>
-    <v-dialog width="800" :persistent="submitting" v-model="showState">
+    <v-dialog width="800" :persistent="submitting || loadingLanguage" v-model="showState">
         <one-column-dialog-layout content-class="pt-0"
                                   :disabled="submitting"
                                   :title="tt('Default Categories')" :cancel-button-title="tt('Cancel')"
@@ -9,11 +9,14 @@
                     <div class="d-flex align-center text-body-large my-1">
                         <span class="font-weight-bold ms-1">{{ getCategoryTypeName(parseInt(categoryType)) }}</span>
                         <v-spacer/>
-                        <language-select-button :disabled="submitting"
-                                                :use-model-value="true" v-model="currentLocale" />
+                        <language-select-button :disabled="submitting || loadingLanguage" :loading="loadingLanguage"
+                                                :use-model-value="true" :model-value="currentLocale"
+                                                @update:model-value="changeLanguage" />
                     </div>
 
-                    <v-expansion-panels class="compacted-expansion-panels" variant="accordion" multiple :disabled="submitting">
+                    <v-expansion-panels class="compacted-expansion-panels" variant="accordion" multiple
+                                        :disabled="submitting || loadingLanguage"
+                                        @click="focusParentWhenClicked($event, 'v-list', '.v-card-text')">
                         <v-expansion-panel :key="idx" v-for="(category, idx) in categories">
                             <v-expansion-panel-title class="py-0 px-4">
                                 <ItemIcon :icon-type="getCategoryIconType(category.iconType)" :icon-id="category.icon" :color="category.color"></ItemIcon>
@@ -40,32 +43,29 @@
 
             <template #footer>
                 <v-spacer/>
-                <v-btn :disabled="submitting" @click="save">
+                <v-btn :disabled="submitting || loadingLanguage" @click="save">
                     {{ tt('Save') }}
                     <v-progress-circular indeterminate size="22" class="ms-2" v-if="submitting"></v-progress-circular>
                 </v-btn>
             </template>
         </one-column-dialog-layout>
     </v-dialog>
-
-    <snack-bar ref="snackbar" />
 </template>
 
 <script setup lang="ts">
-import SnackBar from '@/components/desktop/SnackBar.vue';
-
-import { ref, computed, useTemplateRef } from 'vue';
+import { ref, computed, watch } from 'vue';
 
 import { useI18n } from '@/locales/helpers.ts';
 
 import { useTransactionCategoriesStore } from '@/stores/transactionCategory.ts';
+import { useDesktopPageStore } from '@/stores/desktopPage.ts';
 
 import { type LocalizedPresetCategory, CategoryType } from '@/core/category.ts';
+
 import { categorizedArrayToPlainArray } from '@/lib/common.ts';
 import { getCategoryIconType } from '@/lib/icon.ts';
 import { localizedPresetCategoriesToTransactionCategoryCreateWithSubCategories } from '@/lib/category.ts';
-
-type SnackBarType = InstanceType<typeof SnackBar>;
+import { focusParentWhenClicked } from '@/lib/ui/desktop.ts';
 
 const props = defineProps<{
     categoryType: CategoryType;
@@ -77,13 +77,13 @@ const emit = defineEmits<{
     (e: 'category:saved', event: { message: string }): void;
 }>();
 
-const { tt, getCurrentLanguageTag, getAllTransactionDefaultCategories } = useI18n();
+const { tt, getCurrentLanguageTag, getAllTransactionDefaultCategories, loadLanguageResources } = useI18n();
 
 const transactionCategoriesStore = useTransactionCategoriesStore();
-
-const snackbar = useTemplateRef<SnackBarType>('snackbar');
+const desktopPageStore = useDesktopPageStore();
 
 const currentLocale = ref<string>(getCurrentLanguageTag());
+const loadingLanguage = ref<boolean>(false);
 const submitting = ref<boolean>(false);
 
 const allPresetCategories = computed<Record<string, LocalizedPresetCategory[]>>(() => getAllTransactionDefaultCategories(props.categoryType, currentLocale.value));
@@ -106,7 +106,29 @@ function getCategoryTypeName(categoryType: number): string {
     }
 }
 
+function changeLanguage(languageTag: string): void {
+    if (submitting.value || loadingLanguage.value) {
+        return;
+    }
+
+    loadingLanguage.value = true;
+
+    loadLanguageResources(languageTag).then(() => {
+        currentLocale.value = languageTag;
+    }).catch(error => {
+        if (!error.processed) {
+            desktopPageStore.addErrorToast(error);
+        }
+    }).finally(() => {
+        loadingLanguage.value = false;
+    });
+}
+
 function save(): void {
+    if (loadingLanguage.value) {
+        return;
+    }
+
     submitting.value = true;
 
     const presetCategoriesArray = categorizedArrayToPlainArray(allPresetCategories.value);
@@ -125,8 +147,14 @@ function save(): void {
         submitting.value = false;
 
         if (!error.processed) {
-            snackbar.value?.showError(error);
+            desktopPageStore.addErrorToast(error);
         }
     });
 }
+
+watch(() => props.show, (newValue) => {
+    if (newValue) {
+        currentLocale.value = getCurrentLanguageTag();
+    }
+});
 </script>

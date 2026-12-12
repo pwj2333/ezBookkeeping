@@ -5,8 +5,6 @@ import (
 	"strings"
 	"time"
 
-	"xorm.io/xorm"
-
 	"github.com/mayswind/ezbookkeeping/pkg/core"
 	"github.com/mayswind/ezbookkeeping/pkg/datastore"
 	"github.com/mayswind/ezbookkeeping/pkg/errs"
@@ -61,7 +59,7 @@ func (a *EnterpriseMembersApi) ListHandler(c *core.WebContext) (any, *errs.Error
 		return nil, e
 	}
 	items := make([]*models.EnterpriseMember, 0)
-	if err := store.Choose(req.EnterpriseID).NewSession(c).Where("enterprise_id = ? AND deleted = ?", req.EnterpriseID, false).Asc("enterprise_member_id").Find(&items); err != nil {
+	if err := store.Choose(req.EnterpriseID).NewSession(c).Where("enterprise_id = ? AND deleted = ?", req.EnterpriseID, false).OrderBy("enterprise_member_id ASC").Find(&items); err != nil {
 		return nil, errs.ErrOperationFailed
 	}
 	result := make([]*EnterpriseMemberInfo, len(items))
@@ -89,7 +87,7 @@ func (a *EnterpriseMembersApi) AddHandler(c *core.WebContext) (any, *errs.Error)
 	}
 	sess := store.Choose(req.EnterpriseID).NewSession(c)
 	var existing models.EnterpriseMember
-	found, err := sess.Where("enterprise_id = ? AND uid = ?", req.EnterpriseID, req.Uid).Desc("enterprise_member_id").Get(&existing)
+	found, err := sess.Where("enterprise_id = ? AND uid = ?", req.EnterpriseID, req.Uid).OrderBy("enterprise_member_id DESC").Get(&existing)
 	if err != nil {
 		return nil, errs.ErrOperationFailed
 	}
@@ -242,13 +240,13 @@ func memberRoleExists(store *datastore.DataStore, c *core.WebContext, enterprise
 	return err == nil && found
 }
 
-func hasAnotherActiveOwner(sess *xorm.Session, enterpriseID, uid int64) bool {
+func hasAnotherActiveOwner(sess datastore.DatabaseSession, enterpriseID, uid int64) bool {
 	var count int64
 	count, err := sess.Where("enterprise_id = ? AND uid != ? AND role = ? AND status = ? AND deleted = ?", enterpriseID, uid, models.ENTERPRISE_ROLE_OWNER, models.ENTERPRISE_MEMBER_STATUS_ACTIVE, false).Count(new(models.EnterpriseMember))
 	return err == nil && count > 0
 }
 
-func writeMemberAudit(sess *xorm.Session, c *core.WebContext, enterpriseID int64, action string, uid int64, role string) error {
+func writeMemberAudit(sess datastore.DatabaseSession, c *core.WebContext, enterpriseID int64, action string, uid int64, role string) error {
 	_, err := sess.Insert(models.NewAuditLog(enterpriseID, 0, c.GetCurrentUid(), c.ClientIP(), c.GetHeader("User-Agent"), models.AuditResourceMember, action, "", strings.TrimSpace(role)+":"+fmt.Sprint(uid), models.AuditResultSuccess, ""))
 	return err
 }

@@ -1,6 +1,5 @@
 import { type NavigationGuardReturn, createRouter, createWebHashHistory } from 'vue-router';
 
-import { TemplateType } from '@/core/template.ts';
 import { isUserLogined, isUserUnlocked } from '@/lib/userstate.ts';
 
 import LoginPage from '@/views/desktop/LoginPage.vue';
@@ -26,23 +25,25 @@ import TransactionCategoryListPage from '@/views/desktop/categories/ListPage.vue
 import TransactionTagListPage from '@/views/desktop/tags/ListPage.vue';
 
 import TransactionTemplateListPage from '@/views/desktop/templates/ListPage.vue';
+import ScheduledTransactionListPage from '@/views/desktop/schedules/ListPage.vue';
 
 import UserCustomIconListPage from '@/views/desktop/customicons/ListPage.vue';
 
+import ImportPresetsListPage from '@/views/desktop/presets/ImportPresetsListPage.vue';
+
 import OverviewLayoutEditorPage from '@/views/desktop/overview/LayoutEditorPage.vue';
 
-import UserSettingsPageLayout from '@/views/desktop/user/UserSettingsPageLayout.vue';
-import UserBasicSettingPage from '@/views/desktop/user/UserBasicSettingPage.vue';
-import UserSecuritySettingPage from '@/views/desktop/user/UserSecuritySettingPage.vue';
-import UserTwoFactorAuthSettingPage from '@/views/desktop/user/UserTwoFactorAuthSettingPage.vue';
-import UserDataManagementSettingPage from '@/views/desktop/user/UserDataManagementSettingPage.vue';
-
-import AppSettingsPageLayout from '@/views/desktop/app/AppSettingsPageLayout.vue';
-import AppBasicSettingPage from '@/views/desktop/app/AppBasicSettingPage.vue';
-import AppLockSettingPage from '@/views/desktop/app/AppLockSettingPage.vue';
-import AppStatisticsSettingPage from '@/views/desktop/app/AppStatisticsSettingPage.vue';
-import AppCloudSyncSettingPage from '@/views/desktop/app/AppCloudSyncSettingPage.vue';
-import AppBrowserCacheSettingPage from '@/views/desktop/app/AppBrowserCacheSettingPage.vue';
+import SettingsPageLayout from '@/views/desktop/settings/SettingsPageLayout.vue';
+import UserBasicSettingPage from '@/views/desktop/users/UserBasicSettingPage.vue';
+import UserSecuritySettingPage from '@/views/desktop/users/UserSecuritySettingPage.vue';
+import TwoFactorAuthPage from '@/views/desktop/users/TwoFactorAuthPage.vue';
+import DataManagementPage from '@/views/desktop/users/DataManagementPage.vue';
+import PreferencesSettingsPage from '@/views/desktop/settings/PreferencesSettingsPage.vue';
+import ApplicationLockPage from '@/views/desktop/settings/ApplicationLockPage.vue';
+import StatisticsSettingPage from '@/views/desktop/settings/StatisticsSettingPage.vue';
+import ApplicationCloudSyncSettingsPage from '@/views/desktop/settings/ApplicationCloudSyncSettingsPage.vue';
+import BrowserCacheSettingPage from '@/views/desktop/settings/BrowserCacheSettingPage.vue';
+import DeveloperToolsPage from '@/views/desktop/settings/DeveloperToolsPage.vue';
 
 import ExchangeRatesListPage from '@/views/desktop/exchangerates/ListPage.vue';
 import EnterprisePage from '@/views/enterprise/EnterprisePage.vue';
@@ -167,7 +168,7 @@ const router = createRouter({
         },
         {
             path: '/',
-            component: UserSettingsPageLayout,
+            component: SettingsPageLayout,
             beforeEnter: checkLogin,
             children: [
                 {
@@ -183,18 +184,12 @@ const router = createRouter({
                 {
                     path: '/template/list',
                     component: TransactionTemplateListPage,
-                    beforeEnter: checkLogin,
-                    props: {
-                        initType: TemplateType.Normal.type
-                    }
+                    beforeEnter: checkLogin
                 },
                 {
                     path: '/schedule/list',
-                    component: TransactionTemplateListPage,
-                    beforeEnter: checkLogin,
-                    props: {
-                        initType: TemplateType.Schedule.type
-                    }
+                    component: ScheduledTransactionListPage,
+                    beforeEnter: checkLogin
                 },
                 {
                     path: '/custom_icon/list',
@@ -202,60 +197,58 @@ const router = createRouter({
                     beforeEnter: checkLogin
                 },
                 {
-                    path: '/user/settings/basic',
+                    path: '/presets/import/list',
+                    component: ImportPresetsListPage,
+                    beforeEnter: checkLogin
+                },
+                {
+                    path: '/settings/user/basic',
                     component: UserBasicSettingPage,
                     beforeEnter: checkLogin
                 },
                 {
-                    path: '/user/settings/security',
+                    path: '/settings/user/security',
                     component: UserSecuritySettingPage,
                     beforeEnter: checkLogin
                 },
                 {
-                    path: '/user/settings/two_factor',
-                    component: UserTwoFactorAuthSettingPage,
+                    path: '/settings/user/two_factor',
+                    component: TwoFactorAuthPage,
                     beforeEnter: checkLogin
                 },
                 {
-                    path: '/user/settings/data_management',
-                    component: UserDataManagementSettingPage,
-                    beforeEnter: checkLogin
-                }
-            ]
-        },
-        {
-            path: '/overview/edit',
-            component: OverviewLayoutEditorPage,
-            beforeEnter: checkLogin
-        },
-        {
-            path: '/',
-            component: AppSettingsPageLayout,
-            beforeEnter: checkLogin,
-            children: [
-                {
-                    path: '/app/settings/basic',
-                    component: AppBasicSettingPage,
+                    path: '/settings/user/data_management',
+                    component: DataManagementPage,
                     beforeEnter: checkLogin
                 },
                 {
-                    path: '/app/settings/application_lock',
-                    component: AppLockSettingPage,
+                    path: '/settings/preferences',
+                    component: PreferencesSettingsPage,
                     beforeEnter: checkLogin
                 },
                 {
-                    path: '/app/settings/statistics',
-                    component: AppStatisticsSettingPage,
+                    path: '/settings/application_lock',
+                    component: ApplicationLockPage,
                     beforeEnter: checkLogin
                 },
                 {
-                    path: '/app/settings/cloud_sync',
-                    component: AppCloudSyncSettingPage,
+                    path: '/settings/statistics',
+                    component: StatisticsSettingPage,
                     beforeEnter: checkLogin
                 },
                 {
-                    path: '/app/settings/browser_cache',
-                    component: AppBrowserCacheSettingPage,
+                    path: '/settings/cloud_sync',
+                    component: ApplicationCloudSyncSettingsPage,
+                    beforeEnter: checkLogin
+                },
+                {
+                    path: '/settings/browser_cache',
+                    component: BrowserCacheSettingPage,
+                    beforeEnter: checkLogin
+                },
+                {
+                    path: '/settings/developer_tools',
+                    component: DeveloperToolsPage,
                     beforeEnter: checkLogin
                 },
                 {
@@ -264,6 +257,11 @@ const router = createRouter({
                     beforeEnter: checkLogin
                 }
             ]
+        },
+        {
+            path: '/overview/edit',
+            component: OverviewLayoutEditorPage,
+            beforeEnter: checkLogin
         },
         {
             path: '/login',

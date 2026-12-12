@@ -1,29 +1,12 @@
-/** Fixing framework7 issues **/
-
-/** https://github.com/framework7io/framework7/pull/4400 **/
-html[dir="rtl"].ios {
-    .toggle-icon {
-        transform: translateX(calc(var(--f7-toggle-knob-tx) * -1)) scale(1) !important;
-    }
-
-    .toggle-active-state .toggle-icon {
-        transform: translateX(calc(var(--f7-toggle-knob-tx) * -1)) scale(1.4);
-    }
-}
-
-/** https://github.com/framework7io/framework7/pull/4403 **/
-html[dir="rtl"].ios {
-    .segmented-strong .segmented-highlight {
-        left: unset;
-        right: var(--f7-segmented-strong-padding);
-        transform: translateX(calc(var(--f7-segmented-highlight-active) * -100% - var(--f7-segmented-highlight-active) * var(--f7-segmented-highlight-between)));
-    }
-}
-
 /** Replacing the default style of framework7 **/
 .ios .navbar-inner {
     padding-top: calc(8px + var(--f7-safe-area-top));
     padding-bottom: 8px;
+}
+
+.ios .navbar-bg::before {
+    /** the original "--f7-navbar-height" is 76px, but ezBookkkeeping changed "--f7-navbar-height", so the gradient should be adjusted accordingly **/
+    mask-image: linear-gradient(to bottom, black calc(50% + min(calc(var(--f7-navbar-height) - (76px - var(--f7-safe-area-top, 0px))), var(--f7-safe-area-top, 0px))), transparent 100%);
 }
 
 .ios .subnavbar {
@@ -53,6 +36,22 @@ i.icon.la, i.icon.las, i.icon.lab {
 
 .ios .toolbar .link {
     padding: 0 6px;
+}
+
+.ios .toolbar .left {
+    margin-inline-start: 0;
+    margin-inline-end: auto;
+}
+
+.ios .toolbar .right {
+    margin-inline-start: auto;
+    margin-inline-end: 0;
+}
+
+.ios .dark .toolbar-bottom,
+.ios.dark .toolbar-bottom {
+    /** the original framework7's dark bars background is translucent, including the safe area. **/
+    --f7-toolbar-bg-color: var(--f7-page-bg-color);
 }
 
 .chip.chip-placeholder {
@@ -94,15 +93,14 @@ html[dir="rtl"] .progressbar {
 }
 
 :not(.no-chevron) {
-    li > {
-        .item-link.popover-open[data-popover] {
-            > .item-content {
-                > .item-inner {
-                    &:before {
-                        --f7-list-chevron-icon-color: rgba(0, 0, 0, 0.3);
-                        font-family: 'Framework7 Icons';
-                        transform: scaleX(0.6) scaleY(0.9);
-                    }
+    li > .item-link.popover-open[data-popover],
+    li.up-down-chevron > .item-link {
+        > .item-content {
+            > .item-inner {
+                &:before {
+                    --f7-list-chevron-icon-color: var(--ebk-chevron-icon-color);
+                    font-family: 'Framework7 Icons';
+                    transform: scaleX(0.6) scaleY(0.9);
                 }
             }
         }
@@ -110,14 +108,13 @@ html[dir="rtl"] .progressbar {
 }
 
 html:not([dir="rtl"]) :not(.no-chevron) {
-    li > {
-        .item-link.popover-open[data-popover] {
-            > .item-content {
-                > .item-inner {
-                    &:before {
-                        --f7-list-chevron-icon-right: 'chevron_up_chevron_down';
-                        margin-inline-end: 4px;
-                    }
+    li > .item-link.popover-open[data-popover],
+    li.up-down-chevron > .item-link {
+        > .item-content {
+            > .item-inner {
+                &:before {
+                    --f7-list-chevron-icon-right: 'chevron_up_chevron_down';
+                    margin-inline-end: 4px;
                 }
             }
         }
@@ -125,14 +122,13 @@ html:not([dir="rtl"]) :not(.no-chevron) {
 }
 
 html[dir="rtl"] :not(.no-chevron) {
-    li > {
-        .item-link.popover-open[data-popover] {
-            > .item-content {
-                > .item-inner {
-                    &:before {
-                        --f7-list-chevron-icon-left: 'chevron_up_chevron_down';
-                        margin-inline-start: -4px;
-                    }
+    li > .item-link.popover-open[data-popover],
+    li.up-down-chevron > .item-link {
+        > .item-content {
+            > .item-inner {
+                &:before {
+                    --f7-list-chevron-icon-left: 'chevron_up_chevron_down';
+                    margin-inline-start: -4px;
                 }
             }
         }
@@ -343,6 +339,48 @@ html[dir="rtl"] .list .item-content > .item-inner > .item-after .list-item-check
     margin: 0;
 }
 
+.list li.combined-item,
+.list li.combined-item > .item-link {
+    > .item-content {
+        > .item-inner {
+            padding-bottom: 0;
+        }
+    }
+}
+
+.list li.combined-item + li,
+.list li.combined-item + li > .item-link {
+    > .item-content {
+        --f7-list-item-min-height: 40px;
+
+        > .item-inner {
+            padding-top: 6px;
+        }
+    }
+}
+
+.list li.item-no-divider,
+.list li.item-no-divider > .item-link {
+    > .item-content {
+        > .item-inner {
+            &:after {
+                --f7-list-item-border-color: transparent;
+            }
+        }
+    }
+}
+
+.list li.item-title-full-line,
+.list li.item-title-full-line > .item-link {
+    > .item-content {
+        > .item-inner {
+            > .item-title {
+                width: 100%;
+            }
+        }
+    }
+}
+
 .list li.list-color-picker-input {
     > .item-content {
         > .item-inner {
@@ -372,13 +410,24 @@ html[dir="rtl"] .list .item-content > .item-inner > .item-after .list-item-check
                 gap: 1px;
 
                 > .color-picker-chevron {
-                    color: rgba(0, 0, 0, 0.3);
+                    color: var(--f7-list-chevron-icon-color);
                     font-size: var(--f7-list-chevron-icon-font-size);
                     transform: scaleX(0.6) scaleY(0.9);
                 }
             }
         }
     }
+}
+
+.picker-chevron {
+    margin-inline-end: -6px;
+    color: var(--f7-list-chevron-icon-color);
+    font-size: var(--f7-list-chevron-icon-font-size);
+    transform: scaleX(0.6) scaleY(0.9);
+}
+
+.default-text-color {
+    color: var(--f7-text-color);
 }
 
 .skeleton-text .list-item-toggle .item-after {

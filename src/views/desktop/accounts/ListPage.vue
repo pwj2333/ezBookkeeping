@@ -3,7 +3,7 @@
         <template #nav-items>
             <div class="mx-2 mb-2">
                 <span class="text-body-medium">{{ tt('Net assets') }}</span>
-                <div class="text-body-large text-income text-truncate mt-1 mb-2">
+                <div class="text-body-large text-primary text-truncate mt-1 mb-2">
                     <span v-if="!loading || allAccountCount > 0">{{ netAssets }}</span>
                     <span v-else-if="loading && allAccountCount <= 0">
                         <v-skeleton-loader class="skeleton-no-margin mt-1 mb-2" type="text" :loading="true"></v-skeleton-loader>
@@ -36,7 +36,7 @@
                    @click="activeAccountCategoryType = accountCategory.type">
                     <ItemIcon icon-type="account" :icon-id="accountCategory.defaultAccountIconId" />
                     <div class="nav-item-title d-flex flex-column text-truncate">
-                        <small class="text-truncate text-start smaller" v-if="!loading || allAccountCount > 0">{{ accountCategoryTotalBalance(accountCategory) }}</small>
+                        <small class="text-truncate text-start smaller" v-if="!loading || allAccountCount > 0">{{ accountCategoryTotalBalance(accountCategory, false) }}</small>
                         <small class="text-truncate text-start smaller mb-1" v-else-if="loading && allAccountCount <= 0">
                             <v-skeleton-loader class="skeleton-no-margin"
                                                width="100px" height="16" type="text" :loading="true"></v-skeleton-loader>
@@ -59,8 +59,8 @@
                                 <v-btn class="ms-3" color="primary" variant="tonal"
                                        :disabled="loading" @click="saveSortResult"
                                        v-if="displayOrderModified">{{ tt('Save Display Order') }}</v-btn>
-                                <v-btn density="compact" color="default" variant="text"
-                                       class="ms-2" :icon="true" :loading="loading" @click="reload(true)">
+                                <v-btn density="compact" color="default" variant="text" class="ms-2"
+                                       :aria-label="tt('Refresh')" :icon="true" :loading="loading" @click="reload(true)">
                                     <template #loader>
                                         <v-progress-circular indeterminate size="20"/>
                                     </template>
@@ -69,7 +69,7 @@
                                 </v-btn>
                                 <v-spacer/>
                                 <v-btn density="comfortable" color="default" variant="text" class="ms-2"
-                                       :disabled="loading" :icon="true">
+                                       :aria-label="tt('More')" :disabled="loading" :icon="true">
                                     <v-icon :icon="mdiDotsVertical" />
                                     <v-menu activator="parent">
                                         <v-list>
@@ -90,15 +90,25 @@
                         </template>
 
                         <v-card-text class="accounts-overview-title text-truncate pt-0">
-                            <span class="accounts-overview-subtitle">{{ activeAccountCategory?.isLiability ? tt('Outstanding Balance') : tt('Balance') }}</span>
-                            <v-skeleton-loader class="skeleton-no-margin ms-3 mb-2" width="120px" type="text" :loading="true" v-if="loading && activeAccountCategory && !hasAccount(activeAccountCategory)"></v-skeleton-loader>
-                            <span class="accounts-overview-amount ms-3" v-else-if="!loading || !activeAccountCategory || hasAccount(activeAccountCategory)">{{ activeAccountCategoryTotalBalance }}</span>
-                            <v-btn class="ms-2" density="compact" color="default" variant="text"
-                                   :icon="true" :disabled="loading"
-                                   @click="showAccountBalance = !showAccountBalance">
-                                <v-icon :icon="showAccountBalance ? mdiEyeOffOutline : mdiEyeOutline" size="20" />
-                                <v-tooltip activator="parent">{{ showAccountBalance ? tt('Hide Account Balance') : tt('Show Account Balance') }}</v-tooltip>
-                            </v-btn>
+                            <div class="d-flex align-center">
+                                <span class="accounts-overview-subtitle">{{ activeAccountCategory?.isLiability ? tt('Outstanding Balance') : tt('Balance') }}</span>
+                                <v-skeleton-loader class="skeleton-no-margin ms-3" width="120px" type="text" :loading="true" v-if="loading && activeAccountCategory && !hasAccount(activeAccountCategory)"></v-skeleton-loader>
+                                <template v-else-if="!loading || !activeAccountCategory || hasAccount(activeAccountCategory)">
+                                    <span class="accounts-overview-amount ms-3">{{ activeAccountCategoryTotalBalance }}</span>
+                                    <template v-if="activeAccountCategory?.type === AccountCategory.CreditCard.type && activeCreditCardTotalAvailabeCredit">
+                                        <v-divider vertical class="mx-3 my-1" />
+                                        <span class="accounts-overview-subtitle">{{ tt('Available Credit') }}</span>
+                                        <span class="accounts-overview-amount ms-3">{{ activeCreditCardTotalAvailabeCredit }}</span>
+                                    </template>
+                                </template>
+                                <v-btn class="ms-2" density="compact" color="default" variant="text"
+                                       :aria-label="showAccountBalance ? tt('Hide Account Balance') : tt('Show Account Balance')"
+                                       :icon="true" :disabled="loading"
+                                       @click="showAccountBalance = !showAccountBalance">
+                                    <v-icon :icon="showAccountBalance ? mdiEyeOffOutline : mdiEyeOutline" size="20" />
+                                    <v-tooltip activator="parent">{{ showAccountBalance ? tt('Hide Account Balance') : tt('Show Account Balance') }}</v-tooltip>
+                                </v-btn>
+                            </div>
                         </v-card-text>
 
                         <v-row class="ps-4 pe-4" v-if="loading && activeAccountCategory && !hasAccount(activeAccountCategory)">
@@ -167,7 +177,7 @@
                                                         <v-spacer/>
                                                         <span class="align-self-center">
                                                             <v-icon :class="!loading && activeAccountCategoryVisibleAccountCount > 1 ? 'drag-handle' : 'disabled'"
-                                                                    :icon="mdiDrag"/>
+                                                                    :aria-label="tt('Drag to Reorder')" :icon="mdiDrag"/>
                                                             <v-tooltip activator="parent" v-if="!loading && activeAccountCategoryVisibleAccountCount > 1">{{ tt('Drag to Reorder') }}</v-tooltip>
                                                         </span>
                                                     </div>
@@ -179,20 +189,20 @@
                                                             color="primary"
                                                             density="compact"
                                                             mandatory="force"
-                                                            divided rounded="xl"
+                                                            rounded="xl"
                                                             :disabled="loading"
                                                             v-model="activeSubAccount[element.id]"
                                                         >
                                                             <v-btn :value="''">
                                                                 <span>{{ tt('All') }}</span>
                                                             </v-btn>
-                                                            <v-btn :key="subAccount.id" :value="subAccount.id"
-                                                                   v-for="subAccount in element.subAccounts"
-                                                                   v-show="showHidden || !subAccount.hidden">
-                                                                <ItemIcon size="1.5rem" :icon-type="getAccountIconType(subAccount.iconType)" :icon-id="subAccount.icon"
-                                                                          :color="subAccount.color" :hidden-status="subAccount.hidden" />
-                                                                <span class="ms-2">{{ subAccount.name }}</span>
-                                                            </v-btn>
+                                                            <template :key="subAccount.id" v-for="subAccount in element.subAccounts">
+                                                                <v-btn :value="subAccount.id" v-if="showHidden || !subAccount.hidden">
+                                                                    <ItemIcon size="1.5rem" :icon-type="getAccountIconType(subAccount.iconType)" :icon-id="subAccount.icon"
+                                                                              :color="subAccount.color" :hidden-status="subAccount.hidden" />
+                                                                    <span class="ms-2">{{ subAccount.name }}</span>
+                                                                </v-btn>
+                                                            </template>
                                                         </v-btn-toggle>
                                                     </div>
                                                 </template>
@@ -266,7 +276,7 @@
                                                                                  @click="moveAllTransactions(element.getAccountOrSubAccount(activeSubAccount[element.id]))"></v-list-item>
                                                                     <v-list-item class="text-body-medium" density="compact"
                                                                                  :title="tt('Clear All Transactions')"
-                                                                                 :prepend-icon="mdiEraser"
+                                                                                 :prepend-icon="mdiDeleteSweepOutline"
                                                                                  @click="clearAllTransactions(element.getAccountOrSubAccount(activeSubAccount[element.id]))"></v-list-item>
                                                                 </v-list>
                                                             </v-menu>
@@ -279,7 +289,20 @@
                                                             {{ tt('Delete') }}
                                                         </v-btn>
                                                         <v-spacer/>
-                                                        <span class="account-balance ms-2">{{ accountBalance(element, activeSubAccount[element.id]) }}</span>
+                                                        <div class="d-flex align-center ms-2" v-if="element.category === AccountCategory.CreditCard.type">
+                                                            <div class="d-flex align-center">
+                                                                <span class="text-medium-emphasis me-3 pt-h1">{{ tt('pageSpecific.accountListPage.outstandingBalance') }}</span>
+                                                                <span class="account-balance">{{ accountBalance(element, activeSubAccount[element.id], showAccountBalance) }}</span>
+                                                            </div>
+                                                            <template v-if="!activeSubAccount[element.id] && canShowAvailableCredit(element) && accountAvailableCredit(element, showAccountBalance)">
+                                                                <v-divider vertical class="mx-3 my-1"/>
+                                                                <div class="d-flex align-center">
+                                                                    <span class="text-medium-emphasis me-3 pt-h1">{{ tt('pageSpecific.accountListPage.availableBalance') }}</span>
+                                                                    <span class="account-balance">{{ accountAvailableCredit(element, showAccountBalance) }}</span>
+                                                                </div>
+                                                            </template>
+                                                        </div>
+                                                        <span class="account-balance ms-2" v-else-if="element.category !== AccountCategory.CreditCard.type">{{ accountBalance(element, activeSubAccount[element.id], showAccountBalance) }}</span>
                                                     </div>
                                                 </v-card-text>
                                             </v-card>
@@ -310,12 +333,10 @@
                                  @error="onShowDateRangeError" />
 
     <confirm-dialog ref="confirmDialog"/>
-    <snack-bar ref="snackbar" />
 </template>
 
 <script setup lang="ts">
 import ConfirmDialog from '@/components/desktop/ConfirmDialog.vue';
-import SnackBar from '@/components/desktop/SnackBar.vue';
 import EditDialog from './list/dialogs/EditDialog.vue';
 import ReconciliationStatementDialog from './list/dialogs/ReconciliationStatementDialog.vue';
 import MoveAllTransactionsDialog from '@/views/desktop/accounts/list/dialogs/MoveAllTransactionsDialog.vue';
@@ -331,6 +352,7 @@ import { useAccountListPageBase } from '@/views/base/accounts/AccountListPageBas
 import { useSettingsStore } from '@/stores/setting.ts';
 import { useUserStore } from '@/stores/user.ts';
 import { useAccountsStore } from '@/stores/account.ts';
+import { useDesktopPageStore } from '@/stores/desktopPage.ts';
 
 import { DateRange, DateRangeScene, type LocalizedDateRange, type TimeRangeAndDateType } from '@/core/datetime.ts';
 import { AccountType, AccountCategory } from '@/core/account.ts';
@@ -356,7 +378,7 @@ import {
     mdiDotsHorizontalCircleOutline,
     mdiReceiptTextCheckOutline,
     mdiSwapHorizontal,
-    mdiEraser,
+    mdiDeleteSweepOutline,
     mdiDeleteOutline,
     mdiListBoxOutline,
     mdiInvoiceListOutline,
@@ -365,7 +387,6 @@ import {
 } from '@mdi/js';
 
 type ConfirmDialogType = InstanceType<typeof ConfirmDialog>;
-type SnackBarType = InstanceType<typeof SnackBar>;
 type EditDialogType = InstanceType<typeof EditDialog>;
 type ReconciliationStatementDialogType = InstanceType<typeof ReconciliationStatementDialog>;
 type MoveAllTransactionsDialogType = InstanceType<typeof MoveAllTransactionsDialog>;
@@ -391,16 +412,18 @@ const {
     netAssets,
     totalAssets,
     totalLiabilities,
+    canShowAvailableCredit,
     accountCategoryTotalBalance,
-    accountBalance
+    accountBalance,
+    accountAvailableCredit
 } = useAccountListPageBase();
 
 const settingsStore = useSettingsStore();
 const userStore = useUserStore();
 const accountsStore = useAccountsStore();
+const desktopPageStore = useDesktopPageStore();
 
 const confirmDialog = useTemplateRef<ConfirmDialogType>('confirmDialog');
-const snackbar = useTemplateRef<SnackBarType>('snackbar');
 const editDialog = useTemplateRef<EditDialogType>('editDialog');
 const reconciliationStatementDialog = useTemplateRef<ReconciliationStatementDialogType>('reconciliationStatementDialog');
 const moveAllTransactionsDialog = useTemplateRef<MoveAllTransactionsDialogType>('moveAllTransactionsDialog');
@@ -418,7 +441,8 @@ const showCustomDateRangeDialog = ref<boolean>(false);
 const hideAccountCategoriesWithoutAccounts = computed<boolean>(() => settingsStore.appSettings.hideCategoriesWithoutAccounts);
 const hasAnyVisibleAccount = computed<boolean>(() => accountsStore.allVisibleAccountsCount > 0);
 const activeAccountCategory = computed<AccountCategory | undefined>(() => AccountCategory.valueOf(activeAccountCategoryType.value));
-const activeAccountCategoryTotalBalance = computed<string>(() => accountCategoryTotalBalance(activeAccountCategory.value));
+const activeAccountCategoryTotalBalance = computed<string>(() => accountCategoryTotalBalance(activeAccountCategory.value, false));
+const activeCreditCardTotalAvailabeCredit = computed<string>(() => accountCategoryTotalBalance(activeAccountCategory.value, true));
 
 const activeAccountCategoryVisibleAccountCount = computed<number>(() => {
     if (!activeAccountCategory.value) {
@@ -464,7 +488,7 @@ function reload(force: boolean): void {
         }
 
         if (force) {
-            snackbar.value?.showMessage('Account list has been updated');
+            desktopPageStore.addToast('Account list has been updated');
         }
     }).catch(error => {
         loading.value = false;
@@ -474,7 +498,7 @@ function reload(force: boolean): void {
         }
 
         if (!error.processed) {
-            snackbar.value?.showError(error);
+            desktopPageStore.addErrorToast(error);
         }
     });
 }
@@ -508,11 +532,11 @@ function add(): void {
         category: activeAccountCategoryType.value
     }).then(result => {
         if (result && result.message) {
-            snackbar.value?.showMessage(result.message);
+            desktopPageStore.addToast(result.message);
         }
     }).catch(error => {
         if (error) {
-            snackbar.value?.showError(error);
+            desktopPageStore.addErrorToast(error);
         }
     });
 }
@@ -523,7 +547,7 @@ function edit(account: Account): void {
         currentAccount: account
     }).then(result => {
         if (result && result.message) {
-            snackbar.value?.showMessage(result.message);
+            desktopPageStore.addToast(result.message);
         }
 
         if (accountsStore.accountListStateInvalid && !loading.value) {
@@ -531,7 +555,7 @@ function edit(account: Account): void {
         }
     }).catch(error => {
         if (error) {
-            snackbar.value?.showError(error);
+            desktopPageStore.addErrorToast(error);
         }
     });
 }
@@ -584,7 +608,7 @@ function updateLastReconciledTime(account: Account): void {
 
         accountsStore.updateAccountLastReconciledTime(account.id, getCurrentUnixTime()).then(() => {
             loading.value = false;
-            snackbar.value?.showMessage('Last reconciled time have been updated');
+            desktopPageStore.addToast('Last reconciled time have been updated');
 
             if (accountsStore.accountListStateInvalid && !loading.value) {
                 reload(false);
@@ -594,7 +618,7 @@ function updateLastReconciledTime(account: Account): void {
             loading.value = false;
 
             if (error) {
-                snackbar.value?.showError(error);
+                desktopPageStore.addErrorToast(error);
             }
         });
     });
@@ -602,7 +626,7 @@ function updateLastReconciledTime(account: Account): void {
 
 function moveAllTransactions(account: Account): void {
     moveAllTransactionsDialog.value?.open(account).then(() => {
-        snackbar.value?.showMessage('All transactions in this account have been moved.');
+        desktopPageStore.addToast('All transactions in this account have been moved.');
 
         if (accountsStore.accountListStateInvalid && !loading.value) {
             reload(false);
@@ -612,7 +636,7 @@ function moveAllTransactions(account: Account): void {
 
 function clearAllTransactions(account: Account): void {
     clearAllTransactionsDialog.value?.open(account).then(() => {
-        snackbar.value?.showMessage('All transactions in this account have been cleared');
+        desktopPageStore.addToast('All transactions in this account have been cleared');
 
         if (accountsStore.accountListStateInvalid && !loading.value) {
             reload(false);
@@ -636,7 +660,7 @@ function hide(account: Account, targetAccount: Account, hidden: boolean): void {
         loading.value = false;
 
         if (!error.processed) {
-            snackbar.value?.showError(error);
+            desktopPageStore.addErrorToast(error);
         }
     });
 }
@@ -646,7 +670,7 @@ function remove(account: Account): void {
         const subAccount: Account | null = account.getSubAccount(activeSubAccount.value[account.id]);
 
         if (!subAccount) {
-            snackbar.value?.showMessage('Unable to delete this sub-account');
+            desktopPageStore.addToast('Unable to delete this sub-account');
             return;
         }
 
@@ -662,7 +686,7 @@ function remove(account: Account): void {
                 loading.value = false;
 
                 if (!error.processed) {
-                    snackbar.value?.showError(error);
+                    desktopPageStore.addErrorToast(error);
                 }
             });
         });
@@ -678,7 +702,7 @@ function remove(account: Account): void {
                 loading.value = false;
 
                 if (!error.processed) {
-                    snackbar.value?.showError(error);
+                    desktopPageStore.addErrorToast(error);
                 }
             });
         });
@@ -699,7 +723,7 @@ function saveSortResult(): void {
         loading.value = false;
 
         if (!error.processed) {
-            snackbar.value?.showError(error);
+            desktopPageStore.addErrorToast(error);
         }
     });
 }
@@ -712,7 +736,7 @@ function onMove(event: { moved: { element: { id: string }, oldIndex: number, new
     const moveEvent = event.moved;
 
     if (!moveEvent.element || !moveEvent.element.id) {
-        snackbar.value?.showMessage('Unable to move account');
+        desktopPageStore.addToast('Unable to move account');
         return;
     }
 
@@ -725,13 +749,13 @@ function onMove(event: { moved: { element: { id: string }, oldIndex: number, new
     }).then(() => {
         displayOrderModified.value = true;
     }).catch(error => {
-        snackbar.value?.showError(error);
+        desktopPageStore.addErrorToast(error);
     });
 }
 
 function onCustomDateRangeChanged(minUnixTime: number, maxUnixTime: number): void {
     if (!accountToShowReconciliationStatement.value) {
-        snackbar.value?.showMessage('An error occurred');
+        desktopPageStore.addToast('An error occurred');
         return;
     }
 
@@ -747,7 +771,7 @@ function onCustomDateRangeChanged(minUnixTime: number, maxUnixTime: number): voi
 }
 
 function onShowDateRangeError(message: string): void {
-    snackbar.value?.showError(message);
+    desktopPageStore.addErrorToast(message);
 }
 
 watch(lgAndUp, (newValue) => {

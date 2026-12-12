@@ -8,16 +8,7 @@
         </router-link>
         <v-row no-gutters class="auth-wrapper">
             <v-col cols="12" md="8" class="auth-image-background d-none d-md-flex align-center justify-center position-relative">
-                <div class="d-flex auth-img-footer" v-if="!isDarkMode">
-                    <v-img class="img-with-direction" src="img/desktop/background.svg"/>
-                </div>
-                <div class="d-flex auth-img-footer" v-if="isDarkMode">
-                    <v-img class="img-with-direction" src="img/desktop/background-dark.svg"/>
-                </div>
-                <div class="d-flex align-center justify-center w-100 pt-10">
-                    <v-img class="img-with-direction" max-width="300px" src="img/desktop/people2.svg" v-if="!isDarkMode"/>
-                    <v-img class="img-with-direction" max-width="300px" src="img/desktop/people2-dark.svg" v-else-if="isDarkMode"/>
-                </div>
+                <auth-illustration variant="connect" />
             </v-col>
             <v-col cols="12" md="4" class="auth-card d-flex flex-column">
                 <div class="d-flex align-center justify-center h-100">
@@ -84,7 +75,7 @@
                     <v-card variant="flat" class="w-100 px-4 pb-3" max-width="500">
                         <v-card-text class="pt-0">
                             <div class="text-center">
-                                <language-select-button :disabled="loggingInByOAuth2" />
+                                <language-select-button :disabled="loggingInByOAuth2" @error="desktopPageStore.addErrorToast" />
                             </div>
 
                             <v-divider class="mt-2 mb-3" />
@@ -98,25 +89,21 @@
                 </div>
             </v-col>
         </v-row>
-
-        <snack-bar ref="snackbar" />
     </div>
 </template>
 
 <script setup lang="ts">
 import { VTextField } from 'vuetify/components/VTextField';
-import SnackBar from '@/components/desktop/SnackBar.vue';
 
 import { ref, computed, useTemplateRef, nextTick } from 'vue';
 import { useRouter } from 'vue-router';
-import { useTheme } from 'vuetify';
 
 import { useI18n } from '@/locales/helpers.ts';
 import { useLoginPageBase } from '@/views/base/LoginPageBase.ts';
 
 import { useRootStore } from '@/stores/index.ts';
+import { useDesktopPageStore } from '@/stores/desktopPage.ts';
 
-import { ThemeType } from '@/core/theme.ts';
 import { type ErrorResponse, buildErrorResponse } from '@/core/api.ts';
 import { APPLICATION_LOGO_PATH } from '@/consts/asset.ts';
 import { KnownErrorCode } from '@/consts/api.ts';
@@ -131,8 +118,6 @@ import {
     mdiChevronLeft
 } from '@mdi/js';
 
-type SnackBarType = InstanceType<typeof SnackBar>;
-
 const props = defineProps<{
     token?: string;
     provider?: string;
@@ -143,7 +128,6 @@ const props = defineProps<{
 }>();
 
 const router = useRouter();
-const theme = useTheme();
 
 const {
     tt,
@@ -153,6 +137,7 @@ const {
 } = useI18n();
 
 const rootStore = useRootStore();
+const desktopPageStore = useDesktopPageStore();
 
 const {
     version,
@@ -162,12 +147,10 @@ const {
 } = useLoginPageBase('desktop');
 
 const passcodeInput = useTemplateRef<VTextField>('passcodeInput');
-const snackbar = useTemplateRef<SnackBarType>('snackbar');
 
 const passcode = ref<string>('');
 const show2faInput = ref<boolean>(false);
 
-const isDarkMode = computed<boolean>(() => theme.global.name.value === ThemeType.Dark);
 const oauth2ProviderDisplayName = computed<string>(() => getLocalizedOAuth2ProviderName(props.provider ?? '', getOIDCCustomDisplayNames()));
 const oauth2LoginDisplayName = computed<string>(() => getLocalizedOAuth2LoginText(props.provider ?? '', getOIDCCustomDisplayNames()));
 
@@ -201,7 +184,7 @@ function verifyAndLogin(): void  {
     const problemMessage = inputProblemMessage.value;
 
     if (problemMessage) {
-        snackbar.value?.showMessage(problemMessage);
+        desktopPageStore.addToast(problemMessage);
         return;
     }
 
@@ -212,9 +195,12 @@ function verifyAndLogin(): void  {
         passcode: passcode.value,
         callbackToken: props.token || ''
     }).then(authResponse => {
-        loggingInByOAuth2.value = false;
-        doAfterLogin(authResponse);
-        navigateToHome();
+        doAfterLogin(authResponse).then(loginHint => {
+            desktopPageStore.addToast(loginHint);
+            navigateToHome();
+        }).finally(() => {
+            loggingInByOAuth2.value = false;
+        });
     }).catch(error => {
         loggingInByOAuth2.value = false;
 
@@ -235,7 +221,7 @@ function verifyAndLogin(): void  {
         }
 
         if (!error.processed) {
-            snackbar.value?.showError(error);
+            desktopPageStore.addErrorToast(error);
         }
     });
 }
@@ -246,9 +232,12 @@ if (!error.value && props.platform && props.token && !props.userName) {
     rootStore.authorizeOAuth2({
         callbackToken: props.token
     }).then(authResponse => {
-        loggingInByOAuth2.value = false;
-        doAfterLogin(authResponse);
-        navigateToHome();
+        doAfterLogin(authResponse).then(loginHint => {
+            desktopPageStore.addToast(loginHint);
+            navigateToHome();
+        }).finally(() => {
+            loggingInByOAuth2.value = false;
+        });
     }).catch(error => {
         loggingInByOAuth2.value = false;
 
@@ -258,7 +247,7 @@ if (!error.value && props.platform && props.token && !props.userName) {
         }
 
         if (!error.processed) {
-            snackbar.value?.showError(error);
+            desktopPageStore.addErrorToast(error);
         }
     });
 }

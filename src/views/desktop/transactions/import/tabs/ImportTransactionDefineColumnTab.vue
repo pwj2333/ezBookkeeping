@@ -14,6 +14,7 @@
             :no-data-text="tt('No data to import')"
             v-model:items-per-page="countPerPage"
             v-model:page="currentPage"
+            @click="focusTableScrollContainer"
         >
             <template #headers="{ columns }">
                 <tr>
@@ -64,7 +65,7 @@
                                         <td>{{ typeName }}</td>
                                         <td>
                                             <v-btn-toggle class="toggle-buttons" density="compact" variant="outlined"
-                                                          color="default" mandatory="force" divided
+                                                          color="default" mandatory="force"
                                                           v-model="parsedFileDataColumnMapping.transactionTypeMapping[typeName]">
                                                 <v-btn :value="undefined">{{ tt('None') }}</v-btn>
                                                 <v-btn :value="TransactionType.ModifyBalance">{{ tt('Modify Balance') }}</v-btn>
@@ -223,17 +224,16 @@
             </div>
         </div>
     </div>
-
-    <snack-bar ref="snackbar" />
 </template>
 
 <script setup lang="ts">
-import SnackBar from '@/components/desktop/SnackBar.vue';
 import PaginationButtons from '@/components/desktop/PaginationButtons.vue';
 
-import { ref, computed, useTemplateRef, watch } from 'vue';
+import { ref, computed, watch } from 'vue';
 
 import { useI18n } from '@/locales/helpers.ts';
+
+import { useDesktopPageStore } from '@/stores/desktopPage.ts';
 
 import { type NameValue, type NameNumeralValue, type TypeAndDisplayName, itemAndIndex, keys, entries } from '@/core/base.ts';
 import { KnownAmountFormat } from '@/core/numeral.ts';
@@ -244,7 +244,7 @@ import { ImportTransactionColumnType, ImportTransactionDataMapping } from '@/cor
 import { KnownFileType } from '@/core/file.ts';
 
 import { DEFAULT_PAGE_COUNTS } from '@/consts/page.ts';
-import { KNOWN_COLUMN_NAME_MAPPING, KNOWN_TRANSACTION_TYPE_NAME_MAPPING } from '@/consts/import_transaction.ts';
+import { KNOWN_COLUMN_NAME_MAPPING, KNOWN_TRANSACTION_TYPE_NAME_MAPPING } from '@/consts/import_mapping.ts';
 
 import {
     isNumber,
@@ -256,6 +256,7 @@ import {
     openTextFileContent,
     startDownloadFile
 } from '@/lib/ui/common.ts';
+import { focusTableScrollContainer } from '@/lib/ui/desktop.ts';
 import logger from '@/lib/logger.ts';
 
 import {
@@ -264,8 +265,6 @@ import {
     mdiFolderOpenOutline,
     mdiContentSaveOutline
 } from '@mdi/js';
-
-type SnackBarType = InstanceType<typeof SnackBar>;
 
 interface ImportTransactionDefineColumnResult {
     includeHeader: boolean;
@@ -289,6 +288,7 @@ interface ImportTransactionDefineColumnMenu {
 
 const props = defineProps<{
     parsedFileData?: string[][];
+    parsedFileColumnSeparator?: string;
     disabled?: boolean;
 }>();
 
@@ -302,11 +302,11 @@ const {
     getTablePageOptions
 } = useI18n();
 
-const snackbar = useTemplateRef<SnackBarType>('snackbar');
+const desktopPageStore = useDesktopPageStore();
 
 const currentPage = ref<number>(1);
 const countPerPage = ref<number>(10);
-const parsedFileDataColumnMapping = ref<ImportTransactionDataMapping>(ImportTransactionDataMapping.createEmpty());
+const parsedFileDataColumnMapping = ref<ImportTransactionDataMapping>(ImportTransactionDataMapping.createEmpty(props.parsedFileColumnSeparator));
 
 const longDateFormatOrder = computed<DateFormatOrder>(() => getLongDateFormatOrder());
 const shortDateFormatOrder = computed<DateFormatOrder>(() => getShortDateFormatOrder());
@@ -572,12 +572,12 @@ function generateResult(): ImportTransactionDefineColumnResult | undefined {
         || !isNumber(columnMapping[ImportTransactionColumnType.TransactionTime.type])
         || !isNumber(columnMapping[ImportTransactionColumnType.TransactionType.type])
         || !isNumber(columnMapping[ImportTransactionColumnType.Amount.type])) {
-        snackbar.value?.showError('Missing transaction time, transaction type, or amount column mapping');
+        desktopPageStore.addErrorToast('Missing transaction time, transaction type, or amount column mapping');
         return undefined;
     }
 
     if (!transactionTypeMapping || isObjectEmpty(transactionTypeMapping)) {
-        snackbar.value?.showError('Transaction type mapping is not set');
+        desktopPageStore.addErrorToast('Transaction type mapping is not set');
         return undefined;
     }
 
@@ -603,12 +603,12 @@ function generateResult(): ImportTransactionDefineColumnResult | undefined {
     }
 
     if (!timeFormat) {
-        snackbar.value?.showError('Transaction time format is not set');
+        desktopPageStore.addErrorToast('Transaction time format is not set');
         return undefined;
     }
 
     if (!amountDecimalSeparator) {
-        snackbar.value?.showError('Transaction amount format is not set');
+        desktopPageStore.addErrorToast('Transaction amount format is not set');
         return undefined;
     }
 
@@ -627,26 +627,35 @@ function generateResult(): ImportTransactionDefineColumnResult | undefined {
 }
 
 function reset(): void {
-    parsedFileDataColumnMapping.value.reset();
+    parsedFileDataColumnMapping.value.reset(props.parsedFileColumnSeparator);
     currentPage.value = 1;
     countPerPage.value = 10;
+}
+
+function loadColumnMapping(data: string): boolean {
+    const columnMapping = ImportTransactionDataMapping.parseFromJson(data);
+
+    if (columnMapping) {
+        parsedFileDataColumnMapping.value = columnMapping;
+        return true;
+    } else {
+        logger.error('Failed to parse data mapping file');
+        return false;
+    }
 }
 
 function loadColumnMappingFile(): void {
     openTextFileContent({
         allowedExtensions: KnownFileType.JSON.contentType
     }).then(content => {
-        const result = ImportTransactionDataMapping.parseFromJson(content);
+        const result = loadColumnMapping(content);
 
-        if (result) {
-            parsedFileDataColumnMapping.value = result;
-        } else {
-            logger.error('Failed to parse data mapping file');
-            snackbar.value?.showError('Data mapping file is invalid');
+        if (!result) {
+            desktopPageStore.addErrorToast('Data mapping file is invalid');
         }
     }).catch(error => {
         logger.error('Failed to open data mapping file', error);
-        snackbar.value?.showError('Data mapping file is invalid');
+        desktopPageStore.addErrorToast('Data mapping file is invalid');
     });
 }
 
@@ -666,6 +675,7 @@ defineExpose({
     menus,
     generateResult,
     reset,
+    loadColumnMapping,
     loadColumnMappingFile,
     saveColumnMappingFile
 });

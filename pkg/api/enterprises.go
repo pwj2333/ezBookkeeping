@@ -3,8 +3,6 @@ package api
 import (
 	"sort"
 
-	"xorm.io/xorm"
-
 	"github.com/mayswind/ezbookkeeping/pkg/core"
 	"github.com/mayswind/ezbookkeeping/pkg/datastore"
 	"github.com/mayswind/ezbookkeeping/pkg/errs"
@@ -95,7 +93,7 @@ func (a *EnterprisesApi) ContextHandler(c *core.WebContext) (any, *errs.Error) {
 	return &EnterpriseContextResponse{Enterprises: result}, nil
 }
 
-func enterprisePermissions(sess *xorm.Session, enterpriseID int64, roleCode string) ([]string, error) {
+func enterprisePermissions(sess datastore.DatabaseSession, enterpriseID int64, roleCode string) ([]string, error) {
 	roles := make([]models.EnterpriseRole, 0)
 	if err := sess.Where("(enterprise_id = 0 OR enterprise_id = ?) AND code = ? AND deleted = ?", enterpriseID, roleCode, false).Find(&roles); err != nil {
 		return nil, err

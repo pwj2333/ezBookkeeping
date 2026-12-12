@@ -15,12 +15,16 @@ import { type BigDecimal } from '@/core/numeral.ts';
 import { type TextualYearMonth, DateRange } from '@/core/datetime.ts';
 import { KeywordMatchMode } from '@/core/text.ts';
 import { CategoryType } from '@/core/category.ts';
-import type { ImportFileTypeSupportedAdditionalOptions } from '@/core/file.ts';
 import { TransactionType, TransactionTagFilterType } from '@/core/transaction.ts';
+import type { ImportFileTypeSupportedAdditionalOptions } from '@/core/import_transaction.ts';
+
 import { TRANSACTION_MIN_AMOUNT, TRANSACTION_MAX_AMOUNT } from '@/consts/transaction.ts';
+import { KnownErrorCode } from '@/consts/api.ts';
+
 import {
     type TransactionDraft,
     type TransactionCreateRequest,
+    type TransactionImportResponse,
     type TransactionInfoResponse,
     type TransactionPageWrapper,
     type TransactionReconciliationStatementResponse,
@@ -60,6 +64,8 @@ import { parseDateTimeFromUnixTimeWithTimezoneOffset } from '@/lib/datetime.ts';
 import { BIG_DECIMAL_ZERO, parseBigDecimal, getAmountWithDecimalNumberCount } from '@/lib/numeral.ts';
 import { getCurrencyFraction } from '@/lib/currency.ts';
 import { getFirstVisibleCategoryId } from '@/lib/category.ts';
+import { clearTransactionPictureCache, deleteTransactionPictureCacheEntries } from '@/lib/cache.ts';
+import { isTransactionsEquals } from '@/lib/transaction.ts';
 import services, { type ApiResponsePromise } from '@/lib/services.ts';
 import logger from '@/lib/logger.ts';
 
@@ -90,10 +96,16 @@ export interface TransactionListFilter extends TransactionListPartialFilter {
 }
 
 export interface TransactionTotalAmount {
+    transactionCount: number;
     expense: BigDecimal;
     incompleteExpense: boolean;
     income: BigDecimal;
     incompleteIncome: boolean;
+}
+
+export interface TransactionDailyTotalAmounts {
+    inflowOutflowDailyTotalAmounts: Record<string, TransactionTotalAmount>;
+    incomeExpenseDailyTotalAmounts: Record<string, TransactionTotalAmount>;
 }
 
 export interface TransactionMonthList {
@@ -102,8 +114,15 @@ export interface TransactionMonthList {
     readonly yearDashMonth: TextualYearMonth;
     opened: boolean;
     readonly items: Transaction[];
-    readonly totalAmount: TransactionTotalAmount;
-    readonly dailyTotalAmounts: Record<string, TransactionTotalAmount>;
+    readonly inflowOutflowTotalAmount: TransactionTotalAmount;
+    readonly inflowOutflowDailyTotalAmounts: Record<string, TransactionTotalAmount>;
+    readonly incomeExpenseTotalAmount: TransactionTotalAmount;
+    readonly incomeExpenseDailyTotalAmounts: Record<string, TransactionTotalAmount>;
+}
+
+export interface TransactionListResult {
+    readonly isUpToDate: boolean;
+    readonly result: TransactionPageWrapper;
 }
 
 export const useTransactionsStore = defineStore('transactions', () => {
@@ -181,6 +200,20 @@ export const useTransactionsStore = defineStore('transactions', () => {
         return transactionsNextTimeId.value > 0;
     });
 
+    function getTransactionListForComparison(): Transaction[] {
+        return transactions.value.flatMap(transactionMonth => transactionMonth.items).sort((transaction1, transaction2) => {
+            if (transaction1.time !== transaction2.time) {
+                return transaction2.time - transaction1.time;
+            }
+
+            if (transaction1.id.length !== transaction2.id.length) {
+                return transaction2.id.length - transaction1.id.length;
+            }
+
+            return transaction1.id === transaction2.id ? 0 : transaction1.id < transaction2.id ? 1 : -1;
+        });
+    }
+
     function loadTransactionList({ transactionPageWrapper, reload, autoExpand, defaultCurrency, nextTimeSequenceId }: { transactionPageWrapper: TransactionPageWrapper, reload: boolean, autoExpand: boolean, defaultCurrency: string, nextTimeSequenceId?: number }): void {
         if (reload) {
             transactions.value = [];
@@ -201,7 +234,8 @@ export const useTransactionsStore = defineStore('transactions', () => {
                 if (index === 0 && transactions.value.length > 0) {
                     const lastMonthList = transactions.value[transactions.value.length - 1] as TransactionMonthList;
 
-                    if (lastMonthList.totalAmount.incompleteExpense || lastMonthList.totalAmount.incompleteIncome) {
+                    if (lastMonthList.inflowOutflowTotalAmount.incompleteExpense || lastMonthList.inflowOutflowTotalAmount.incompleteIncome
+                        || lastMonthList.incomeExpenseTotalAmount.incompleteExpense || lastMonthList.incomeExpenseTotalAmount.incompleteIncome) {
                         // calculate the total amount of last month which has incomplete total amount before starting to process a new request
                         calculateMonthTotalAmount(lastMonthList, defaultCurrency, transactionsFilter.value.accountIds, false);
                     }
@@ -235,13 +269,22 @@ export const useTransactionsStore = defineStore('transactions', () => {
                         yearDashMonth: transactionYearDashMonth,
                         opened: autoExpand,
                         items: [],
-                        totalAmount: {
+                        inflowOutflowTotalAmount: {
+                            transactionCount: 0,
                             expense: BIG_DECIMAL_ZERO,
                             incompleteExpense: true,
                             income: BIG_DECIMAL_ZERO,
                             incompleteIncome: true
                         },
-                        dailyTotalAmounts: {}
+                        inflowOutflowDailyTotalAmounts: {},
+                        incomeExpenseTotalAmount: {
+                            transactionCount: 0,
+                            expense: BIG_DECIMAL_ZERO,
+                            incompleteExpense: true,
+                            income: BIG_DECIMAL_ZERO,
+                            incompleteIncome: true
+                        },
+                        incomeExpenseDailyTotalAmounts: {}
                     };
 
                     transactions.value.push(monthList);
@@ -335,11 +378,16 @@ export const useTransactionsStore = defineStore('transactions', () => {
             return;
         }
 
+        const inflowOutflowDailyTotalAmounts: Record<string, TransactionTotalAmount> = {};
+        const incomeExpenseDailyTotalAmounts: Record<string, TransactionTotalAmount> = {};
+        let totalOutflow: BigDecimal = BIG_DECIMAL_ZERO;
+        let totalInflow: BigDecimal = BIG_DECIMAL_ZERO;
         let totalExpense: BigDecimal = BIG_DECIMAL_ZERO;
         let totalIncome: BigDecimal = BIG_DECIMAL_ZERO;
+        let hasUnCalculatedTotalOutflow = false;
+        let hasUnCalculatedTotalInflow = false;
         let hasUnCalculatedTotalExpense = false;
         let hasUnCalculatedTotalIncome = false;
-        const dailyTotalAmounts: Record<string, TransactionTotalAmount> = {};
 
         const allAccountIdsMap: Record<string, boolean> = {};
         let totalAccountIdsCount = 0;
@@ -357,16 +405,29 @@ export const useTransactionsStore = defineStore('transactions', () => {
 
         for (const transaction of transactionMonthList.items) {
             const transactionDay = isNumber(transaction.gregorianCalendarDayOfMonth) ? transaction.gregorianCalendarDayOfMonth.toString() : '0';
-            let dailyTotalAmount = dailyTotalAmounts[transactionDay];
+            let inflowOutflowDailyTotalAmount = inflowOutflowDailyTotalAmounts[transactionDay];
+            let incomeExpenseDailyTotalAmount = incomeExpenseDailyTotalAmounts[transactionDay];
 
-            if (!dailyTotalAmount) {
-                dailyTotalAmount = {
+            if (!inflowOutflowDailyTotalAmount) {
+                inflowOutflowDailyTotalAmount = {
+                    transactionCount: 0,
                     expense: BIG_DECIMAL_ZERO,
                     incompleteExpense: false,
                     income: BIG_DECIMAL_ZERO,
                     incompleteIncome: false
                 };
-                dailyTotalAmounts[transactionDay] = dailyTotalAmount;
+                inflowOutflowDailyTotalAmounts[transactionDay] = inflowOutflowDailyTotalAmount;
+            }
+
+            if (!incomeExpenseDailyTotalAmount) {
+                incomeExpenseDailyTotalAmount = {
+                    transactionCount: 0,
+                    expense: BIG_DECIMAL_ZERO,
+                    incompleteExpense: false,
+                    income: BIG_DECIMAL_ZERO,
+                    incompleteIncome: false
+                };
+                incomeExpenseDailyTotalAmounts[transactionDay] = incomeExpenseDailyTotalAmount;
             }
 
             let amount: BigDecimal = parseBigDecimal(transaction.sourceAmount);
@@ -383,16 +444,39 @@ export const useTransactionsStore = defineStore('transactions', () => {
                 continue;
             }
 
+            inflowOutflowDailyTotalAmount.transactionCount++;
+            incomeExpenseDailyTotalAmount.transactionCount++;
+
             if (account.currency !== defaultCurrency) {
                 const balance = exchangeRatesStore.getExchangedAmount(amount, account.currency, defaultCurrency);
 
                 if (!balance) {
                     if (transaction.type === TransactionType.Expense) {
+                        hasUnCalculatedTotalOutflow = true;
                         hasUnCalculatedTotalExpense = true;
-                        dailyTotalAmount.incompleteExpense = true;
+                        inflowOutflowDailyTotalAmount.incompleteExpense = true;
+                        incomeExpenseDailyTotalAmount.incompleteExpense = true;
                     } else if (transaction.type === TransactionType.Income) {
+                        hasUnCalculatedTotalInflow = true;
                         hasUnCalculatedTotalIncome = true;
-                        dailyTotalAmount.incompleteIncome = true;
+                        inflowOutflowDailyTotalAmount.incompleteIncome = true;
+                        incomeExpenseDailyTotalAmount.incompleteIncome = true;
+                    } else if (transaction.type === TransactionType.Transfer) {
+                        if (allAccountIdsMap[transaction.sourceAccountId] && allAccountIdsMap[transaction.destinationAccountId]) {
+                            // Do Nothing
+                        } else if (transaction.sourceAccount && transaction.destinationAccount && allAccountIdsMap[transaction.sourceAccount.parentId] && allAccountIdsMap[transaction.destinationAccount.parentId]) {
+                            // Do Nothing
+                        } else if (transaction.sourceAccount && allAccountIdsMap[transaction.sourceAccount.parentId] && allAccountIdsMap[transaction.destinationAccountId]) {
+                            // Do Nothing
+                        } else if (transaction.destinationAccount && allAccountIdsMap[transaction.sourceAccountId] && allAccountIdsMap[transaction.destinationAccount.parentId]) {
+                            // Do Nothing
+                        } else if (allAccountIdsMap[transaction.sourceAccountId] || (transaction.sourceAccount && allAccountIdsMap[transaction.sourceAccount.parentId])) {
+                            hasUnCalculatedTotalOutflow = true;
+                            inflowOutflowDailyTotalAmount.incompleteExpense = true;
+                        } else if (allAccountIdsMap[transaction.destinationAccountId] || (transaction.destinationAccount && allAccountIdsMap[transaction.destinationAccount.parentId])) {
+                            hasUnCalculatedTotalInflow = true;
+                            inflowOutflowDailyTotalAmount.incompleteIncome = true;
+                        }
                     }
 
                     continue;
@@ -402,11 +486,15 @@ export const useTransactionsStore = defineStore('transactions', () => {
             }
 
             if (transaction.type === TransactionType.Expense) {
+                totalOutflow = totalOutflow.add(amount);
                 totalExpense = totalExpense.add(amount);
-                dailyTotalAmount.expense = dailyTotalAmount.expense.add(amount);
+                inflowOutflowDailyTotalAmount.expense = inflowOutflowDailyTotalAmount.expense.add(amount);
+                incomeExpenseDailyTotalAmount.expense = incomeExpenseDailyTotalAmount.expense.add(amount);
             } else if (transaction.type === TransactionType.Income) {
+                totalInflow = totalInflow.add(amount);
                 totalIncome = totalIncome.add(amount);
-                dailyTotalAmount.income = dailyTotalAmount.income.add(amount);
+                inflowOutflowDailyTotalAmount.income = inflowOutflowDailyTotalAmount.income.add(amount);
+                incomeExpenseDailyTotalAmount.income = incomeExpenseDailyTotalAmount.income.add(amount);
             } else if (transaction.type === TransactionType.Transfer && totalAccountIdsCount > 0) {
                 if (allAccountIdsMap[transaction.sourceAccountId] && allAccountIdsMap[transaction.destinationAccountId]) {
                     // Do Nothing
@@ -417,37 +505,57 @@ export const useTransactionsStore = defineStore('transactions', () => {
                 } else if (transaction.destinationAccount && allAccountIdsMap[transaction.sourceAccountId] && allAccountIdsMap[transaction.destinationAccount.parentId]) {
                     // Do Nothing
                 } else if (allAccountIdsMap[transaction.sourceAccountId] || (transaction.sourceAccount && allAccountIdsMap[transaction.sourceAccount.parentId])) {
-                    totalExpense = totalExpense.add(amount);
-                    dailyTotalAmount.expense = dailyTotalAmount.expense.add(amount);
+                    totalOutflow = totalOutflow.add(amount);
+                    inflowOutflowDailyTotalAmount.expense = inflowOutflowDailyTotalAmount.expense.add(amount);
                 } else if (allAccountIdsMap[transaction.destinationAccountId] || (transaction.destinationAccount && allAccountIdsMap[transaction.destinationAccount.parentId])) {
-                    totalIncome = totalIncome.add(amount);
-                    dailyTotalAmount.income = dailyTotalAmount.income.add(amount);
+                    totalInflow = totalInflow.add(amount);
+                    inflowOutflowDailyTotalAmount.income = inflowOutflowDailyTotalAmount.income.add(amount);
                 }
             }
         }
 
-        transactionMonthList.totalAmount.expense = totalExpense.truncate();
-        transactionMonthList.totalAmount.incompleteExpense = incomplete || hasUnCalculatedTotalExpense;
-        transactionMonthList.totalAmount.income = totalIncome.truncate();
-        transactionMonthList.totalAmount.incompleteIncome = incomplete || hasUnCalculatedTotalIncome;
+        transactionMonthList.inflowOutflowTotalAmount.transactionCount = transactionMonthList.items.length;
+        transactionMonthList.inflowOutflowTotalAmount.expense = totalOutflow.truncate();
+        transactionMonthList.inflowOutflowTotalAmount.incompleteExpense = incomplete || hasUnCalculatedTotalOutflow;
+        transactionMonthList.inflowOutflowTotalAmount.income = totalInflow.truncate();
+        transactionMonthList.inflowOutflowTotalAmount.incompleteIncome = incomplete || hasUnCalculatedTotalInflow;
 
-        for (const day of keys(transactionMonthList.dailyTotalAmounts)) {
-            delete transactionMonthList.dailyTotalAmounts[day];
+        transactionMonthList.incomeExpenseTotalAmount.transactionCount = transactionMonthList.items.length;
+        transactionMonthList.incomeExpenseTotalAmount.expense = totalExpense.truncate();
+        transactionMonthList.incomeExpenseTotalAmount.incompleteExpense = incomplete || hasUnCalculatedTotalExpense;
+        transactionMonthList.incomeExpenseTotalAmount.income = totalIncome.truncate();
+        transactionMonthList.incomeExpenseTotalAmount.incompleteIncome = incomplete || hasUnCalculatedTotalIncome;
+
+        for (const day of keys(transactionMonthList.inflowOutflowDailyTotalAmounts)) {
+            delete transactionMonthList.inflowOutflowDailyTotalAmounts[day];
+        }
+        for (const day of keys(transactionMonthList.incomeExpenseDailyTotalAmounts)) {
+            delete transactionMonthList.incomeExpenseDailyTotalAmounts[day];
         }
 
-        for (const [day, dailyTotalAmount] of entries(dailyTotalAmounts)) {
-            transactionMonthList.dailyTotalAmounts[day] = {
-                expense: dailyTotalAmount.expense.truncate(),
-                incompleteExpense: incomplete || dailyTotalAmount.incompleteExpense,
-                income: dailyTotalAmount.income.truncate(),
-                incompleteIncome: incomplete || dailyTotalAmount.incompleteIncome
+        for (const [day, inflowOutflowDailyTotalAmount] of entries(inflowOutflowDailyTotalAmounts)) {
+            transactionMonthList.inflowOutflowDailyTotalAmounts[day] = {
+                transactionCount: inflowOutflowDailyTotalAmount.transactionCount,
+                expense: inflowOutflowDailyTotalAmount.expense.truncate(),
+                incompleteExpense: incomplete || inflowOutflowDailyTotalAmount.incompleteExpense,
+                income: inflowOutflowDailyTotalAmount.income.truncate(),
+                incompleteIncome: incomplete || inflowOutflowDailyTotalAmount.incompleteIncome
+            };
+        }
+        for (const [day, incomeExpenseDailyTotalAmount] of entries(incomeExpenseDailyTotalAmounts)) {
+            transactionMonthList.incomeExpenseDailyTotalAmounts[day] = {
+                transactionCount: incomeExpenseDailyTotalAmount.transactionCount,
+                expense: incomeExpenseDailyTotalAmount.expense.truncate(),
+                incompleteExpense: incomplete || incomeExpenseDailyTotalAmount.incompleteExpense,
+                income: incomeExpenseDailyTotalAmount.income.truncate(),
+                incompleteIncome: incomplete || incomeExpenseDailyTotalAmount.incompleteIncome
             };
         }
     }
 
-    function fillTransactionObject(transaction: Transaction): void {
+    function fillTransactionObject(transaction: Transaction): Transaction {
         if (!transaction) {
-            return;
+            return transaction;
         }
 
         const transactionTime = parseDateTimeFromUnixTimeWithTimezoneOffset(transaction.time, transaction.utcOffset);
@@ -464,6 +572,8 @@ export const useTransactionsStore = defineStore('transactions', () => {
         if (transaction.categoryId) {
             transaction.setCategory(transactionCategoriesStore.allTransactionCategoriesMap[transaction.categoryId]);
         }
+
+        return transaction;
     }
 
     function initTransactionDraft(): void {
@@ -559,6 +669,39 @@ export const useTransactionsStore = defineStore('transactions', () => {
     function clearTransactionDraft(): void {
         transactionDraft.value = null;
         clearUserTransactionDraft();
+    }
+
+    function getCurrentMonthTransactionDailyTotalAmounts(transactions: TransactionInfoResponse[], accountIds: string): TransactionDailyTotalAmounts {
+        const monthList: TransactionMonthList = {
+            year: 0,
+            month: 0,
+            yearDashMonth: '0-0',
+            opened: true,
+            items: transactions.map(transaction => fillTransactionObject(Transaction.of(transaction))),
+            inflowOutflowTotalAmount: {
+                transactionCount: 0,
+                expense: BIG_DECIMAL_ZERO,
+                incompleteExpense: true,
+                income: BIG_DECIMAL_ZERO,
+                incompleteIncome: true
+            },
+            inflowOutflowDailyTotalAmounts: {},
+            incomeExpenseTotalAmount: {
+                transactionCount: 0,
+                expense: BIG_DECIMAL_ZERO,
+                incompleteExpense: true,
+                income: BIG_DECIMAL_ZERO,
+                incompleteIncome: true
+            },
+            incomeExpenseDailyTotalAmounts: {}
+        };
+
+        calculateMonthTotalAmount(monthList, userStore.currentUserDefaultCurrency, accountIds, false);
+
+        return {
+            inflowOutflowDailyTotalAmounts: monthList.inflowOutflowDailyTotalAmounts,
+            incomeExpenseDailyTotalAmounts: monthList.incomeExpenseDailyTotalAmounts
+        };
     }
 
     function setTransactionSuitableDestinationAmount(transaction: Transaction, oldSourceAmount: number, newSourceAmount: number, oldSourceAccountId?: string, oldDestinationAccountId?: string): void {
@@ -846,7 +989,7 @@ export const useTransactionsStore = defineStore('transactions', () => {
         };
     }
 
-    function loadTransactions({ reload, count, page, mustHavePictures, withCount, withPictures, autoExpand, defaultCurrency }: { reload?: boolean, count?: number, page?: number, mustHavePictures?: boolean, withCount?: boolean, withPictures?: boolean, autoExpand: boolean, defaultCurrency: string }): Promise<TransactionPageWrapper> {
+    function loadTransactions({ reload, force, count, page, mustHavePictures, withCount, withPictures, autoExpand, defaultCurrency }: { reload?: boolean, force?: boolean, count?: number, page?: number, mustHavePictures?: boolean, withCount?: boolean, withPictures?: boolean, autoExpand: boolean, defaultCurrency: string }): Promise<TransactionListResult> {
         let actualMaxTime = transactionsNextTimeId.value;
 
         if (reload && transactionsFilter.value.maxTime > 0) {
@@ -897,6 +1040,8 @@ export const useTransactionsStore = defineStore('transactions', () => {
                     totalCount: data.result.totalCount
                 };
 
+                const previousTransactions = force ? getTransactionListForComparison() : [];
+
                 loadTransactionList({
                     transactionPageWrapper: transactionPageWrapper,
                     reload: !!reload,
@@ -905,13 +1050,18 @@ export const useTransactionsStore = defineStore('transactions', () => {
                     nextTimeSequenceId: data.result.nextTimeSequenceId
                 });
 
+                const isUpToDate = !!force && isTransactionsEquals(previousTransactions, getTransactionListForComparison());
+
                 if (reload) {
                     if (transactionListStateInvalid.value) {
                         updateTransactionListInvalidState(false);
                     }
                 }
 
-                resolve(transactionPageWrapper);
+                resolve({
+                    isUpToDate: isUpToDate,
+                    result: transactionPageWrapper
+                });
             }).catch(error => {
                 logger.error('failed to load transaction list', error);
 
@@ -939,7 +1089,7 @@ export const useTransactionsStore = defineStore('transactions', () => {
         });
     }
 
-    function loadMonthlyAllTransactions({ year, month, mustHavePictures, withPictures, autoExpand, defaultCurrency }: { year: number, month: number, mustHavePictures?: boolean, withPictures?: boolean, autoExpand: boolean, defaultCurrency: string }): Promise<TransactionPageWrapper> {
+    function loadMonthlyAllTransactions({ year, month, force, mustHavePictures, withPictures, autoExpand, defaultCurrency }: { year: number, month: number, force?: boolean, mustHavePictures?: boolean, withPictures?: boolean, autoExpand: boolean, defaultCurrency: string }): Promise<TransactionListResult> {
         return new Promise((resolve, reject) => {
             services.getAllTransactionsByMonth({
                 year: year,
@@ -977,6 +1127,8 @@ export const useTransactionsStore = defineStore('transactions', () => {
                     totalCount: data.result.totalCount
                 };
 
+                const previousTransactions = force ? getTransactionListForComparison() : [];
+
                 loadTransactionList({
                     transactionPageWrapper: transactionPageWrapper,
                     reload: true,
@@ -984,11 +1136,16 @@ export const useTransactionsStore = defineStore('transactions', () => {
                     defaultCurrency: defaultCurrency
                 });
 
+                const isUpToDate = !!force && isTransactionsEquals(previousTransactions, getTransactionListForComparison());
+
                 if (transactionListStateInvalid.value) {
                     updateTransactionListInvalidState(false);
                 }
 
-                resolve(transactionPageWrapper);
+                resolve({
+                    isUpToDate: isUpToDate,
+                    result: transactionPageWrapper
+                });
             }).catch(error => {
                 logger.error('failed to load monthly all transaction list', error);
 
@@ -1154,6 +1311,42 @@ export const useTransactionsStore = defineStore('transactions', () => {
                     } else {
                         reject({ message: 'Unable to save transaction' });
                     }
+                } else {
+                    reject(error);
+                }
+            });
+        });
+    }
+
+    function batchCreateTransactions({ transactions }: { transactions: Transaction[] }): Promise<Transaction[]> {
+        return new Promise((resolve, reject) => {
+            services.addTransactionBatch({
+                transactions: transactions.map(transaction => transaction.toCreateRequest(''))
+            }).then(response => {
+                const data = response.data;
+
+                if (!data || !data.success || !data.result) {
+                    reject({ message: 'Unable to add transactions' });
+                    return;
+                }
+
+                updateStoreInvalidState({
+                    transactionList: true,
+                    reconciliationStatement: true,
+                    accountList: true,
+                    overview: true,
+                    statistics: true,
+                    explorer: true
+                });
+
+                resolve(data.result.map(transaction => Transaction.of(transaction)));
+            }).catch(error => {
+                logger.error('Unable to add transactions', error);
+
+                if (error.response && error.response.data && error.response.data.errorMessage) {
+                    reject({ error: error.response.data });
+                } else if (!error.processed) {
+                    reject({ message: 'Unable to add transactions' });
                 } else {
                     reject(error);
                 }
@@ -1389,6 +1582,12 @@ export const useTransactionsStore = defineStore('transactions', () => {
                     explorer: true
                 });
 
+                if (transaction.pictures && transaction.pictures.length > 0) {
+                    deleteTransactionPictureCacheEntries(...transaction.pictures.map(p => p.originalUrl)).catch(error => {
+                        logger.warn('failed to delete transaction picture cache entries', error);
+                    });
+                }
+
                 resolve(data.result);
             }).catch(error => {
                 logger.error('failed to delete transaction', error);
@@ -1424,6 +1623,10 @@ export const useTransactionsStore = defineStore('transactions', () => {
                     overview: true,
                     statistics: true,
                     explorer: true
+                });
+
+                clearTransactionPictureCache().catch(error => {
+                    logger.warn('failed to clear transaction picture cache', error);
                 });
 
                 resolve(data.result);
@@ -1558,7 +1761,7 @@ export const useTransactionsStore = defineStore('transactions', () => {
         });
     }
 
-    function importTransactions({ transactions, clientSessionId }: { transactions: ImportTransaction[], clientSessionId: string }): Promise<number> {
+    function importTransactions({ transactions, clientSessionId }: { transactions: ImportTransaction[], clientSessionId: string }): Promise<TransactionImportResponse> {
         const submitTransactions: TransactionCreateRequest[] = [];
 
         if (transactions) {
@@ -1576,7 +1779,7 @@ export const useTransactionsStore = defineStore('transactions', () => {
                 const data = response.data;
 
                 if (!data || !data.success || !data.result) {
-                    reject({ message: 'Unable to import transactions' });
+                    reject({ message: 'Unable to import transactions', resultUnknown: true });
                     return;
                 }
 
@@ -1585,9 +1788,9 @@ export const useTransactionsStore = defineStore('transactions', () => {
                 logger.error('Unable to import transactions', error);
 
                 if (error.response && error.response.data && error.response.data.errorMessage) {
-                    reject({ error: error.response.data });
+                    reject({ error: error.response.data, resultUnknown: error.response.data.success !== false || !isNumber(error.response.data.errorCode) || error.response.data.errorCode === KnownErrorCode.RepeatedRequest });
                 } else if (!error.processed) {
-                    reject({ message: 'Unable to import transactions' });
+                    reject({ message: 'Unable to import transactions', resultUnknown: true });
                 } else {
                     reject(error);
                 }
@@ -1595,12 +1798,12 @@ export const useTransactionsStore = defineStore('transactions', () => {
         });
     }
 
-    function getImportTransactionsProcess({ clientSessionId }: { clientSessionId: string }): Promise<number | null> {
+    function getImportTransactionsProcess({ clientSessionId, force }: { clientSessionId: string, force?: boolean }): Promise<TransactionImportResponse | null> {
         return new Promise((resolve, reject) => {
             services.getImportTransactionsProcess(clientSessionId).then(response => {
                 const data = response.data;
 
-                if (!data || !data.success || !data.result) {
+                if (!data || !data.success || (force && !data.result)) {
                     reject({ message: 'Unable to get transactions import process' });
                     return;
                 }
@@ -1655,9 +1858,17 @@ export const useTransactionsStore = defineStore('transactions', () => {
                     return;
                 }
 
+                deleteTransactionPictureCacheEntries(pictureInfo.originalUrl).catch(error => {
+                    logger.warn('failed to delete transaction picture cache entry', error);
+                });
+
                 resolve(data.result);
             }).catch(error => {
                 logger.error('failed to remove transaction picture', error);
+
+                deleteTransactionPictureCacheEntries(pictureInfo.originalUrl).catch(error => {
+                    logger.warn('failed to delete transaction picture cache entry', error);
+                });
 
                 if (error.response && error.response.data && error.response.data.errorMessage) {
                     reject({ error: error.response.data });
@@ -1670,12 +1881,12 @@ export const useTransactionsStore = defineStore('transactions', () => {
         });
     }
 
-    function getTransactionPictureUrl(pictureInfo?: TransactionPictureInfoBasicResponse | null, disableBrowserCache?: boolean | string): string | undefined {
+    function getTransactionPictureUrl(pictureInfo?: TransactionPictureInfoBasicResponse | null): string | undefined {
         if (!pictureInfo || !pictureInfo.originalUrl) {
             return undefined;
         }
 
-        return services.getTransactionPictureUrlWithToken(pictureInfo.originalUrl, disableBrowserCache);
+        return pictureInfo.originalUrl;
     }
 
     function collapseMonthInTransactionList({ monthList, collapse }: { monthList: TransactionMonthList, collapse: boolean }): void {
@@ -1706,6 +1917,7 @@ export const useTransactionsStore = defineStore('transactions', () => {
         isTransactionDraftModified,
         saveTransactionDraft,
         clearTransactionDraft,
+        getCurrentMonthTransactionDailyTotalAmounts,
         setTransactionSuitableDestinationAmount,
         updateTransactionListInvalidState,
         updateTransactionReconciliationStatementInvalidState,
@@ -1720,6 +1932,7 @@ export const useTransactionsStore = defineStore('transactions', () => {
         getReconciliationStatements,
         getTransaction,
         saveTransaction,
+        batchCreateTransactions,
         batchUpdateTransactionCategories,
         batchUpdateTransactionAccounts,
         batchAddTagsToTransaction,

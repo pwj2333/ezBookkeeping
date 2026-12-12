@@ -17,6 +17,7 @@
             :no-data-text="tt('No data to import')"
             v-model:items-per-page="countPerPage"
             v-model:page="currentPage"
+            @click="focusTableScrollContainerWhenNonEditing"
         >
             <template #header.data-table-select>
                 <v-checkbox readonly class="always-cursor-pointer"
@@ -73,16 +74,19 @@
             </template>
             <template #item.valid="{ item }">
                 <v-icon size="small" :class="{ 'text-error': !item.valid }"
+                        :aria-label="editingTransaction === item ? tt('Apply') : tt('Edit')"
                         :disabled="!!disabled"
                         :icon="editingTransaction === item ? mdiCheck : mdiPencilOutline"
                         @click="editTransaction(item)">
                 </v-icon>
-                <v-tooltip activator="parent" v-if="!disabled">{{ tt('Edit') }}</v-tooltip>
+                <v-tooltip activator="parent" v-if="!disabled">{{ editingTransaction === item ? tt('Apply') : tt('Edit') }}</v-tooltip>
             </template>
             <template #item.time="{ item }">
-                <span>{{ getDisplayDateTime(item) }}</span>
-                <v-chip class="ms-1" variant="flat" color="grey" size="x-small"
-                        v-if="!isSameAsDefaultTimezoneOffsetMinutes(item)">{{ getDisplayTimezone(item) }}</v-chip>
+                <div class="d-flex align-center">
+                    <span>{{ getDisplayDateTime(item) }}</span>
+                    <v-chip class="ms-1" variant="flat" color="grey" size="x-small"
+                            v-if="!isSameAsDefaultTimezoneOffsetMinutes(item)">{{ getDisplayTimezone(item) }}</v-chip>
+                </div>
             </template>
             <template #item.type="{ value }">
                 <v-chip label color="secondary" variant="outlined" size="x-small" v-if="value === TransactionType.ModifyBalance">{{ tt('Modify Balance') }}</v-chip>
@@ -98,7 +102,7 @@
                               :icon-id="allCategoriesMap[item.categoryId]?.icon ?? ''"
                               :color="allCategoriesMap[item.categoryId]?.color ?? ''"
                               v-if="item.type !== TransactionType.ModifyBalance && item.categoryId && item.categoryId !== '0' && allCategoriesMap[item.categoryId]"></ItemIcon>
-                    <span class="ms-2" v-if="item.type !== TransactionType.ModifyBalance && item.categoryId && item.categoryId !== '0' && allCategoriesMap[item.categoryId]">
+                    <span class="ms-1" v-if="item.type !== TransactionType.ModifyBalance && item.categoryId && item.categoryId !== '0' && allCategoriesMap[item.categoryId]">
                                         {{ allCategoriesMap[item.categoryId]?.name }}
                                     </span>
                     <div class="text-error font-italic" v-else-if="item.type !== TransactionType.ModifyBalance && (!item.categoryId || item.categoryId === '0' || !allCategoriesMap[item.categoryId])">
@@ -114,6 +118,7 @@
                                        secondary-key-field="id" secondary-value-field="id" secondary-title-field="name"
                                        secondary-icon-field="icon" secondary-icon-type-field="iconType" secondary-icon-type="category" secondary-color-field="color"
                                        secondary-hidden-field="hidden"
+                                       :menu-props="{ contentClass: 'two-column-select-menu select-menu-x-large' }"
                                        :disabled="!!disabled || !hasVisibleExpenseCategories"
                                        :enable-filter="true" :filter-placeholder="tt('Find category')" :filter-no-items-text="tt('No available category')"
                                        :show-selection-primary-text="true"
@@ -132,6 +137,7 @@
                                        secondary-key-field="id" secondary-value-field="id" secondary-title-field="name"
                                        secondary-icon-field="icon" secondary-icon-type-field="iconType" secondary-icon-type="category" secondary-color-field="color"
                                        secondary-hidden-field="hidden"
+                                       :menu-props="{ contentClass: 'two-column-select-menu select-menu-x-large' }"
                                        :disabled="!!disabled || !hasVisibleIncomeCategories"
                                        :enable-filter="true" :filter-placeholder="tt('Find category')" :filter-no-items-text="tt('No available category')"
                                        :show-selection-primary-text="true"
@@ -150,6 +156,7 @@
                                        secondary-key-field="id" secondary-value-field="id" secondary-title-field="name"
                                        secondary-icon-field="icon" secondary-icon-type-field="iconType" secondary-icon-type="category" secondary-color-field="color"
                                        secondary-hidden-field="hidden"
+                                       :menu-props="{ contentClass: 'two-column-select-menu select-menu-x-large' }"
                                        :disabled="!!disabled || !hasVisibleTransferCategories"
                                        :enable-filter="true" :filter-placeholder="tt('Find category')" :filter-no-items-text="tt('No available category')"
                                        :show-selection-primary-text="true"
@@ -168,7 +175,7 @@
                     <span v-if="item.type === TransactionType.Transfer && item.sourceAccountId !== item.destinationAccountId">{{ getTransactionDisplayDestinationAmount(item) }}</span>
                     <v-tooltip activator="parent" v-if="(item.type !== TransactionType.Transfer && getTransactionSourceAccountCurrency(item) !== defaultCurrency) || (item.type === TransactionType.Transfer && getTransactionSourceAccountCurrency(item) !== defaultCurrency && getTransactionDestinationAccountCurrency(item) !== defaultCurrency)">
                         <span>{{ getTransactionDisplaySourceAmountInDefaultCurrency(item) }}</span>
-                        <v-icon class="ms-1" size="13" :icon="mdiArrowRight" v-if="item.type === TransactionType.Transfer && item.sourceAccountId !== item.destinationAccountId && getTransactionSourceAccountCurrency(item) !== getTransactionDestinationAccountCurrency(item) && item.sourceAmount !== item.destinationAmount"></v-icon>
+                        <v-icon class="icon-with-direction mx-1" size="13" :icon="mdiArrowRight" v-if="item.type === TransactionType.Transfer && item.sourceAccountId !== item.destinationAccountId && getTransactionSourceAccountCurrency(item) !== getTransactionDestinationAccountCurrency(item) && item.sourceAmount !== item.destinationAmount"></v-icon>
                         <span v-if="item.type === TransactionType.Transfer && item.sourceAccountId !== item.destinationAccountId && getTransactionSourceAccountCurrency(item) !== getTransactionDestinationAccountCurrency(item) && item.sourceAmount !== item.destinationAmount">{{ getTransactionDisplayDestinationAmountInDefaultCurrency(item) }}</span>
                     </v-tooltip>
                 </div>
@@ -215,6 +222,7 @@
                                        secondary-key-field="id" secondary-value-field="id"
                                        secondary-title-field="name" secondary-footer-field="displayBalance"
                                        secondary-icon-field="icon" secondary-icon-type-field="iconType" secondary-icon-type="account" secondary-color-field="color"
+                                       :menu-props="{ contentClass: 'two-column-select-menu select-menu-x-large' }"
                                        :disabled="!!disabled || !allVisibleAccounts.length"
                                        :enable-filter="true" :filter-placeholder="tt('Find account')" :filter-no-items-text="tt('No available account')"
                                        :custom-selection-primary-text="getSourceAccountDisplayName(item)"
@@ -232,6 +240,7 @@
                                        secondary-key-field="id" secondary-value-field="id"
                                        secondary-title-field="name" secondary-footer-field="displayBalance"
                                        secondary-icon-field="icon" secondary-icon-type-field="iconType" secondary-icon-type="account" secondary-color-field="color"
+                                       :menu-props="{ contentClass: 'two-column-select-menu select-menu-x-large' }"
                                        :disabled="!!disabled || !allVisibleAccounts.length"
                                        :enable-filter="true" :filter-placeholder="tt('Find account')" :filter-no-items-text="tt('No available account')"
                                        :custom-selection-primary-text="getDestinationAccountDisplayName(item)"
@@ -243,7 +252,7 @@
                 </div>
             </template>
             <template #item.geoLocation="{ item }">
-                <span v-if="item.geoLocation">{{ `(${formatCoordinate(item.geoLocation, coordinateDisplayType)})` }}</span>
+                <span v-if="item.geoLocation">{{ `(${formatCoordinate(item.geoLocation)})` }}</span>
                 <span v-else-if="!item.geoLocation">{{ tt('None') }}</span>
             </template>
             <template #item.tagIds="{ item }">
@@ -312,7 +321,7 @@
                     </div>
                 </template>
                 <div v-if="editingTransaction === item">
-                    <v-text-field style="width: calc(max(300px, 100%))" type="text"
+                    <v-text-field style="width: calc(max(300px, 100%))" type="text" autocomplete="off"
                                   density="compact" variant="plain"
                                   persistent-placeholder
                                   :placeholder="tt('Description')"
@@ -358,7 +367,7 @@
                                   @cancel="showCustomAmountFilterDialog = false">
             <template #toolbar>
                 <v-btn class="mx-2" density="comfortable" variant="outlined"
-                       @click="showCustomAmountFilterDialog = false; filters.amount = currentAmountFilterType?.toTextualFilter(currentAmountFilterValue1, currentAmountFilterValue2) ?? null">{{ tt('OK') }}</v-btn>
+                       @click="showCustomAmountFilterDialog = false; filters.amount = currentAmountFilterType?.toTextualFilter(currentAmountFilterValue1, currentAmountFilterValue2) ?? null">{{ tt('Apply') }}</v-btn>
             </template>
 
             <template #content>
@@ -369,7 +378,7 @@
                     <amount-input :currency="defaultCurrency"
                                   v-model="currentAmountFilterValue1"/>
                     <div class="ms-2 me-2 d-flex flex-column justify-center" v-if="currentAmountFilterType && currentAmountFilterType.paramCount === 2">
-                        ~
+                        {{ tt('format.misc.rangeSeparator') }}
                     </div>
                     <amount-input :currency="defaultCurrency"
                                   v-model="currentAmountFilterValue2"
@@ -385,13 +394,14 @@
             <template #toolbar>
                 <v-btn class="mx-2" density="comfortable" variant="outlined"
                        :disabled="!currentDescriptionFilterValue"
-                       @click="showCustomDescriptionDialog = false; filters.description = currentDescriptionFilterValue">{{ tt('OK') }}</v-btn>
+                       @click="showCustomDescriptionDialog = false; filters.description = currentDescriptionFilterValue">{{ tt('Apply') }}</v-btn>
             </template>
 
             <template #content>
                 <div class="mt-2">
                     <v-text-field
                         type="text"
+                        autocomplete="off"
                         persistent-placeholder
                         :label="tt('Description')"
                         :placeholder="tt('Description')"
@@ -409,19 +419,17 @@
                                  @dateRange:change="changeCustomDateFilter"
                                  @error="onShowDateRangeError" />
     <batch-replace-dialog ref="batchReplaceDialog" />
-    <batch-replace-all-types-dialog ref="batchReplaceAllTypesDialog" />
+    <batch-apply-rules-dialog ref="batchApplyRulesDialog" />
     <batch-create-dialog ref="batchCreateDialog" />
-    <snack-bar ref="snackbar" />
 </template>
 
 <script setup lang="ts">
 import PaginationButtons from '@/components/desktop/PaginationButtons.vue';
-import SnackBar from '@/components/desktop/SnackBar.vue';
 import BatchReplaceDialog, { type BatchReplaceDialogDataType } from '../dialogs/BatchReplaceDialog.vue';
-import BatchReplaceAllTypesDialog from '../dialogs/BatchReplaceAllTypesDialog.vue';
+import BatchApplyRulesDialog from '../dialogs/BatchApplyRulesDialog.vue';
 import BatchCreateDialog, { type BatchCreateDialogDataType } from '../dialogs/BatchCreateDialog.vue';
 
-import { ref, computed, useTemplateRef } from 'vue';
+import { ref, computed, useTemplateRef, watch } from 'vue';
 
 import { useI18n } from '@/locales/helpers.ts';
 import { useTransactionTagSelectionBase } from '@/components/base/TransactionTagSelectionBase.ts';
@@ -432,9 +440,10 @@ import { useAccountsStore } from '@/stores/account.ts';
 import { useTransactionCategoriesStore } from '@/stores/transactionCategory.ts';
 import { useTransactionTagsStore } from '@/stores/transactionTag.ts';
 import { useExchangeRatesStore } from '@/stores/exchangeRates.ts';
+import { useDesktopPageStore } from '@/stores/desktopPage.ts';
 
 import { type NameValue, type NameNumeralValue, itemAndIndex, reversed, keys } from '@/core/base.ts';
-import { AmountFilterType } from '@/core/numeral.ts';
+import { DecimalSeparator, AmountFilterType } from '@/core/numeral.ts';
 import { CategoryType } from '@/core/category.ts';
 import { TransactionType } from '@/core/transaction.ts';
 import { KnownFileType } from '@/core/file.ts';
@@ -447,6 +456,7 @@ import { Account, type CategorizedAccountWithDisplayBalance } from '@/models/acc
 import type { TransactionCategory } from '@/models/transaction_category.ts';
 import { TransactionTag } from '@/models/transaction_tag.ts';
 import { ImportTransaction } from '@/models/imported_transaction.ts';
+import type { ImportTransactionReplaceRule } from '@/models/rule.ts';
 
 import {
     isString,
@@ -461,16 +471,16 @@ import {
     parseDateTimeFromUnixTime,
     parseDateTimeFromUnixTimeWithTimezoneOffset
 } from '@/lib/datetime.ts';
-import { formatCoordinate } from '@/lib/coordinate.ts';
 import { getCategoryIconType } from '@/lib/icon.ts';
 import { getAccountMapByName } from '@/lib/account.ts';
 import {
-    transactionTypeToCategoryType,
     getSecondaryTransactionMapByName,
     getTransactionPrimaryCategoryName,
     getTransactionSecondaryCategoryName
 } from '@/lib/category.ts';
+import { applyImportTransactionReplaceRules } from '@/lib/rule.ts';
 import { startDownloadFile } from '@/lib/ui/common.ts';
+import { focusTableScrollContainer } from '@/lib/ui/desktop.ts';
 
 import {
     extendMdiSemicolon
@@ -486,17 +496,13 @@ import {
     mdiPound,
     mdiTextBoxEditOutline,
     mdiFilterOffOutline,
-    mdiShapePlusOutline,
-    mdiPencilBoxMultipleOutline,
-    mdiNumericPositive1,
-    mdiNumericNegative1,
+    mdiPlus,
     mdiComma,
     mdiKeyboardTab
 } from '@mdi/js';
 
-type SnackBarType = InstanceType<typeof SnackBar>;
 type BatchReplaceDialogType = InstanceType<typeof BatchReplaceDialog>;
-type BatchReplaceAllTypesDialogType = InstanceType<typeof BatchReplaceAllTypesDialog>;
+type BatchApplyRulesDialogType = InstanceType<typeof BatchApplyRulesDialog>;
 type BatchCreateDialogType = InstanceType<typeof BatchCreateDialog>;
 
 interface ImportTransactionCheckDataFilter {
@@ -532,13 +538,18 @@ const props = defineProps<{
 
 const {
     tt,
+    formatRange,
+    getCurrentDecimalSeparator,
     formatDateTimeToLongDateTime,
     formatDateTimeToGregorianDefaultDateTime,
+    formatTimezoneUtcOffset,
     formatAmountToWesternArabicNumeralsWithoutDigitGrouping,
     formatAmountToLocalizedNumeralsWithCurrency,
     formatNumberToLocalizedNumerals,
+    formatNumberToWesternArabicNumeralsWithoutDigitGrouping,
     getCategorizedAccountsWithDisplayBalance,
-    getTablePageOptions
+    getTablePageOptions,
+    formatCoordinate
 } = useI18n();
 
 const { allTagsWithGroupHeader } = useTransactionTagSelectionBase({ modelValue: [] }, false);
@@ -549,10 +560,10 @@ const accountsStore = useAccountsStore();
 const transactionCategoriesStore = useTransactionCategoriesStore();
 const transactionTagsStore = useTransactionTagsStore();
 const exchangeRatesStore = useExchangeRatesStore();
+const desktopPageStore = useDesktopPageStore();
 
-const snackbar = useTemplateRef<SnackBarType>('snackbar');
 const batchReplaceDialog = useTemplateRef<BatchReplaceDialogType>('batchReplaceDialog');
-const batchReplaceAllTypesDialog = useTemplateRef<BatchReplaceAllTypesDialogType>('batchReplaceAllTypesDialog');
+const batchApplyRulesDialog = useTemplateRef<BatchApplyRulesDialogType>('batchApplyRulesDialog');
 const batchCreateDialog = useTemplateRef<BatchCreateDialogType>('batchCreateDialog');
 
 const editingTransaction = ref<ImportTransaction | null>(null);
@@ -581,8 +592,8 @@ const currentDescriptionFilterValue = ref<string | null>(null);
 const showAccountBalance = computed<boolean>(() => settingsStore.appSettings.showAccountBalance);
 const customAccountCategoryOrder = computed<string>(() => settingsStore.appSettings.accountCategoryOrders);
 
+const useCommaDecimalSeparator = computed<boolean>(() => getCurrentDecimalSeparator() === DecimalSeparator.Comma.symbol);
 const defaultCurrency = computed<string>(() => userStore.currentUserDefaultCurrency);
-const coordinateDisplayType = computed<number>(() => userStore.currentUserCoordinateDisplayType);
 
 const allAccounts = computed<Account[]>(() => accountsStore.allPlainAccounts);
 const allVisibleAccounts = computed<Account[]>(() => accountsStore.allVisiblePlainAccounts);
@@ -591,7 +602,24 @@ const allAccountsMap = computed<Record<string, Account>>(() => accountsStore.all
 const allAccountsMapByName = computed<Record<string, Account>>(() => getAccountMapByName(accountsStore.allAccounts));
 const allCategories = computed<Record<number, TransactionCategory[]>>(() => transactionCategoriesStore.allTransactionCategories);
 const allCategoriesMap = computed<Record<string, TransactionCategory>>(() => transactionCategoriesStore.allTransactionCategoriesMap);
+const allSecondaryCategoriesMapByName = computed<Record<number, Record<string, TransactionCategory>>>(() => ({
+    [CategoryType.Expense]: getSecondaryTransactionMapByName(allCategories.value[CategoryType.Expense]),
+    [CategoryType.Income]: getSecondaryTransactionMapByName(allCategories.value[CategoryType.Income]),
+    [CategoryType.Transfer]: getSecondaryTransactionMapByName(allCategories.value[CategoryType.Transfer])
+}));
 const allTagsMap = computed<Record<string, TransactionTag>>(() => transactionTagsStore.allTransactionTagsMap);
+
+const allInvalidExpenseCategoryNames = computed<NameValue[]>(() => getCurrentInvalidCategoryNames(TransactionType.Expense));
+const allInvalidIncomeCategoryNames = computed<NameValue[]>(() => getCurrentInvalidCategoryNames(TransactionType.Income));
+const allInvalidTransferCategoryNames = computed<NameValue[]>(() => getCurrentInvalidCategoryNames(TransactionType.Transfer));
+const allInvalidAccountNames = computed<NameValue[]>(() => getCurrentInvalidAccountNames());
+const allInvalidTransactionTagNames = computed<NameValue[]>(() => getCurrentInvalidTagNames());
+const allOriginalExpenseCategoryNames = computed<NameValue[]>(() => getAllOriginalCategoryNames(TransactionType.Expense));
+const allOriginalIncomeCategoryNames = computed<NameValue[]>(() => getAllOriginalCategoryNames(TransactionType.Income));
+const allOriginalTransferCategoryNames = computed<NameValue[]>(() => getAllOriginalCategoryNames(TransactionType.Transfer));
+const allOriginalSourceAccountNames = computed<NameValue[]>(() => getAllOriginalAccountNames(false));
+const allOriginalDestinationAccountNames = computed<NameValue[]>(() => getAllOriginalAccountNames(true));
+const allOriginalTransactionTagNames = computed<NameValue[]>(() => getAllOriginalTagNames());
 
 const hasVisibleExpenseCategories = computed<boolean>(() => transactionCategoriesStore.hasVisibleExpenseCategories);
 const hasVisibleIncomeCategories = computed<boolean>(() => transactionCategoriesStore.hasVisibleIncomeCategories);
@@ -818,15 +846,8 @@ const filterMenus = computed<ImportTransactionCheckDataMenuGroup[]>(() => [
 const toolMenus = computed<ImportTransactionCheckDataMenu[]>(() => [
     {
         prependIcon: mdiTextBoxEditOutline,
-        title: tt('Batch Replace Categories / Accounts / Tags'),
-        disabled: isEditing.value,
-        onClick: showReplaceAllTypesDialog
-    },
-    {
-        prependIcon: mdiTextBoxEditOutline,
         title: tt('Batch Replace Selected Expense Categories'),
         disabled: isEditing.value || selectedExpenseTransactionCount.value < 1,
-        divider: true,
         onClick: () => showBatchReplaceDialog('expenseCategory')
     },
     {
@@ -903,96 +924,46 @@ const toolMenus = computed<ImportTransactionCheckDataMenu[]>(() => [
         onClick: () => showReplaceInvalidItemDialog('tag', allInvalidTransactionTagNames.value)
     },
     {
-        prependIcon: mdiShapePlusOutline,
+        prependIcon: mdiPlus,
         title: tt('Create Nonexistent Expense Categories'),
         disabled: isEditing.value || !allInvalidExpenseCategoryNames.value || allInvalidExpenseCategoryNames.value.length < 1,
         divider: true,
         onClick: () => showBatchCreateInvalidItemDialog('expenseCategory', allInvalidExpenseCategoryNames.value)
     },
     {
-        prependIcon: mdiShapePlusOutline,
+        prependIcon: mdiPlus,
         title: tt('Create Nonexistent Income Categories'),
         disabled: isEditing.value || !allInvalidIncomeCategoryNames.value || allInvalidIncomeCategoryNames.value.length < 1,
         onClick: () => showBatchCreateInvalidItemDialog('incomeCategory', allInvalidIncomeCategoryNames.value)
     },
     {
-        prependIcon: mdiShapePlusOutline,
+        prependIcon: mdiPlus,
         title: tt('Create Nonexistent Transfer Categories'),
         disabled: isEditing.value || !allInvalidTransferCategoryNames.value || allInvalidTransferCategoryNames.value.length < 1,
         onClick: () => showBatchCreateInvalidItemDialog('transferCategory', allInvalidTransferCategoryNames.value)
     },
     {
-        prependIcon: mdiShapePlusOutline,
+        prependIcon: mdiPlus,
         title: tt('Create Nonexistent Transaction Tags'),
         disabled: isEditing.value || !allInvalidTransactionTagNames.value || allInvalidTransactionTagNames.value.length < 1,
         onClick: () => showBatchCreateInvalidItemDialog('tag', allInvalidTransactionTagNames.value)
     },
     {
-        prependIcon: mdiPencilBoxMultipleOutline,
-        title: tt('Batch Convert Expense Transaction to Income Transaction'),
-        disabled: isEditing.value || selectedExpenseTransactionCount.value < 1,
-        divider: true,
-        onClick: () => convertTransactionType(TransactionType.Expense, TransactionType.Income)
-    },
-    {
-        prependIcon: mdiPencilBoxMultipleOutline,
-        title: tt('Batch Convert Expense Transaction to Transfer Transaction'),
-        disabled: isEditing.value || selectedExpenseTransactionCount.value < 1,
-        onClick: () => convertTransactionType(TransactionType.Expense, TransactionType.Transfer)
-    },
-    {
-        prependIcon: mdiPencilBoxMultipleOutline,
-        title: tt('Batch Convert Income Transaction to Expense Transaction'),
-        disabled: isEditing.value || selectedIncomeTransactionCount.value < 1,
-        onClick: () => convertTransactionType(TransactionType.Income, TransactionType.Expense)
-    },
-    {
-        prependIcon: mdiPencilBoxMultipleOutline,
-        title: tt('Batch Convert Income Transaction to Transfer Transaction'),
-        disabled: isEditing.value || selectedIncomeTransactionCount.value < 1,
-        onClick: () => convertTransactionType(TransactionType.Income, TransactionType.Transfer)
-    },
-    {
-        prependIcon: mdiPencilBoxMultipleOutline,
-        title: tt('Batch Convert Transfer Transaction to Expense Transaction'),
-        disabled: isEditing.value || selectedTransferTransactionCount.value < 1,
-        onClick: () => convertTransactionType(TransactionType.Transfer, TransactionType.Expense)
-    },
-    {
-        prependIcon: mdiPencilBoxMultipleOutline,
-        title: tt('Batch Convert Transfer Transaction to Income Transaction'),
-        disabled: isEditing.value || selectedTransferTransactionCount.value < 1,
-        onClick: () => convertTransactionType(TransactionType.Transfer, TransactionType.Income)
-    },
-    {
-        prependIcon: mdiNumericPositive1,
-        title: tt('Batch Convert Selected Amounts to Positive Values'),
-        disabled: isEditing.value || selectedImportTransactionCount.value < 1,
-        divider: true,
-        onClick: () => convertTransactionAmountSign(1)
-    },
-    {
-        prependIcon: mdiNumericNegative1,
-        title: tt('Batch Convert Selected Amounts to Negative Values'),
-        disabled: isEditing.value || selectedImportTransactionCount.value < 1,
-        onClick: () => convertTransactionAmountSign(-1)
-    },
-    {
         prependIcon: mdiComma,
-        title: tt('Export to CSV (Comma-separated values) File'),
-        disabled: isEditing.value || selectedImportTransactionCount.value < 1,
+        title: tt('Save as CSV (Comma-separated values) File'),
+        disabled: isEditing.value || selectedImportTransactionCount.value < 1 || useCommaDecimalSeparator.value,
         divider: true,
         onClick: () => exportData(KnownFileType.CSV)
     },
     {
         prependIcon: mdiKeyboardTab,
-        title: tt('Export to TSV (Tab-separated values) File'),
+        title: tt('Save as TSV (Tab-separated values) File'),
         disabled: isEditing.value || selectedImportTransactionCount.value < 1,
         onClick: () => exportData(KnownFileType.TSV)
     },
     {
         prependIcon: extendMdiSemicolon,
-        title: tt('Export to SSV (Semicolon-separated values) File'),
+        title: tt('Save as SSV (Semicolon-separated values) File'),
         disabled: isEditing.value || selectedImportTransactionCount.value < 1,
         onClick: () => exportData(KnownFileType.SSV)
     }
@@ -1203,13 +1174,6 @@ const allUsedTagNames = computed<string[]>(() => {
     return objectFieldToArrayItem(tagNames);
 });
 
-const allInvalidExpenseCategoryNames = computed<NameValue[]>(() => getCurrentInvalidCategoryNames(TransactionType.Expense));
-const allInvalidIncomeCategoryNames = computed<NameValue[]>(() => getCurrentInvalidCategoryNames(TransactionType.Income));
-const allInvalidTransferCategoryNames = computed<NameValue[]>(() => getCurrentInvalidCategoryNames(TransactionType.Transfer));
-const allInvalidAccountNames = computed<NameValue[]>(() => getCurrentInvalidAccountNames());
-const allInvalidTransactionTagNames = computed<NameValue[]>(() => getCurrentInvalidTagNames());
-const allOriginalTransactionTagNames = computed<NameValue[]>(() => getAllOriginalTagNames());
-
 const displayFilterCustomDateRange = computed<string>(() => {
     if (filters.value.minDatetime === null || filters.value.maxDatetime === null) {
         return '';
@@ -1218,7 +1182,7 @@ const displayFilterCustomDateRange = computed<string>(() => {
     const minDisplayTime = formatDateTimeToLongDateTime(parseDateTimeFromUnixTime(filters.value.minDatetime));
     const maxDisplayTime = formatDateTimeToLongDateTime(parseDateTimeFromUnixTime(filters.value.maxDatetime));
 
-    return `${minDisplayTime} - ${maxDisplayTime}`
+    return formatRange(minDisplayTime, maxDisplayTime);
 });
 
 function isTransactionDisplayed(transaction: ImportTransaction): boolean {
@@ -1342,7 +1306,7 @@ function isSameAsDefaultTimezoneOffsetMinutes(transaction: ImportTransaction): b
 }
 
 function getDisplayTimezone(transaction: ImportTransaction): string {
-    return `UTC${getUtcOffsetByUtcOffsetMinutes(transaction.utcOffset)}`;
+    return formatTimezoneUtcOffset(getUtcOffsetByUtcOffsetMinutes(transaction.utcOffset));
 }
 
 function getDisplayTransactionType(transaction: ImportTransaction): string {
@@ -1544,6 +1508,56 @@ function getTransactionDescriptionTooltip(transaction: ImportTransaction): strin
     }
 }
 
+function getAllOriginalCategoryNames(transactionType: TransactionType): NameValue[] {
+    const categoryNames: Record<string, boolean> = {};
+    const categories: NameValue[] = [];
+
+    if (!props.importTransactions || props.importTransactions.length < 1) {
+        return categories;
+    }
+
+    for (const importTransaction of props.importTransactions) {
+        if (importTransaction.type === transactionType) {
+            categoryNames[importTransaction.originalCategoryName] = true;
+        }
+    }
+
+    for (const name of keys(categoryNames)) {
+        categories.push({
+            name: name || tt('(Empty)'),
+            value: name
+        });
+    }
+
+    return categories;
+}
+
+function getAllOriginalAccountNames(destination: boolean): NameValue[] {
+    const accountNames: Record<string, boolean> = {};
+    const accounts: NameValue[] = [];
+
+    if (!props.importTransactions || props.importTransactions.length < 1) {
+        return accounts;
+    }
+
+    for (const importTransaction of props.importTransactions) {
+        if (destination && importTransaction.type === TransactionType.Transfer) {
+            accountNames[importTransaction.originalDestinationAccountName || ''] = true;
+        } else if (!destination) {
+            accountNames[importTransaction.originalSourceAccountName] = true;
+        }
+    }
+
+    for (const name of keys(accountNames)) {
+        accounts.push({
+            name: name || tt('(Empty)'),
+            value: name
+        });
+    }
+
+    return accounts;
+}
+
 function getAllOriginalTagNames(): NameValue[] {
     const allOriginalTagNames: Record<string, boolean> = {};
     const allOriginalTags: NameValue[] = [];
@@ -1649,6 +1663,18 @@ function selectAllInThisPage(): void {
 function selectNoneInThisPage(): void {
     for (const importTransaction of currentPageTransactions.value) {
         importTransaction.selected = false;
+    }
+}
+
+function clearSelectedTransactionsNotDisplayed(): void {
+    if (!props.importTransactions) {
+        return;
+    }
+
+    for (const importTransaction of props.importTransactions) {
+        if (importTransaction.selected && !isTransactionDisplayed(importTransaction)) {
+            importTransaction.selected = false;
+        }
     }
 }
 
@@ -1772,7 +1798,9 @@ function showBatchReplaceDialog(type: BatchReplaceDialogDataType, allSourceTagIt
                         updated = true;
                     }
                 } else if (type === 'timezone') {
+                    const oldUtcOffset = importTransaction.utcOffset;
                     importTransaction.utcOffset = getTimezoneOffsetMinutes(importTransaction.time, result.targetItem as string);
+                    importTransaction.time = importTransaction.time - (importTransaction.utcOffset - oldUtcOffset) * 60;
                     updated = true;
                 } else if (type === 'tag') {
                     const removeIndex: number[] = [];
@@ -1805,7 +1833,7 @@ function showBatchReplaceDialog(type: BatchReplaceDialogDataType, allSourceTagIt
         }
 
         if (updatedCount > 0) {
-            snackbar.value?.showMessage('format.misc.youHaveUpdatedTransactions', {
+            desktopPageStore.addToast('format.misc.youHaveUpdatedTransactions', {
                 count: formatNumberToLocalizedNumerals(updatedCount)
             });
         }
@@ -1868,7 +1896,7 @@ function showBatchAddDialog(type: BatchReplaceDialogDataType): void {
         }
 
         if (updatedCount > 0) {
-            snackbar.value?.showMessage('format.misc.youHaveUpdatedTransactions', {
+            desktopPageStore.addToast('format.misc.youHaveUpdatedTransactions', {
                 count: formatNumberToLocalizedNumerals(updatedCount)
             });
         }
@@ -1968,85 +1996,44 @@ function showReplaceInvalidItemDialog(type: BatchReplaceDialogDataType, invalidI
         }
 
         if (updatedCount > 0) {
-            snackbar.value?.showMessage('format.misc.youHaveUpdatedTransactions', {
+            desktopPageStore.addToast('format.misc.youHaveUpdatedTransactions', {
                 count: formatNumberToLocalizedNumerals(updatedCount)
             });
         }
     });
 }
 
-function showReplaceAllTypesDialog(): void {
+function showBatchApplyRulesDialog(initialRules: ImportTransactionReplaceRule[]): void {
     if (isEditing.value) {
         return;
     }
 
-    batchReplaceAllTypesDialog.value?.open({
-        expenseCategoryNames: allInvalidExpenseCategoryNames.value,
-        incomeCategoryNames: allInvalidIncomeCategoryNames.value,
-        transferCategoryNames: allInvalidTransferCategoryNames.value,
-        accountNames: allInvalidAccountNames.value,
-        tagNames: allInvalidTransactionTagNames.value
+    batchApplyRulesDialog.value?.open({
+        expenseCategoryNames: allOriginalExpenseCategoryNames.value,
+        incomeCategoryNames: allOriginalIncomeCategoryNames.value,
+        transferCategoryNames: allOriginalTransferCategoryNames.value,
+        sourceAccountNames: allOriginalSourceAccountNames.value,
+        destinationAccountNames: allOriginalDestinationAccountNames.value,
+        tagNames: allOriginalTransactionTagNames.value,
+        initialRules: initialRules,
+        selectedTransactionCount: selectedImportTransactionCount.value
     }).then(result => {
-        if (!result || !result.rules) {
+        if (!result || !result.rules || !result.scope) {
             return;
         }
 
-        let updatedCount = 0;
+        const applyResult = applyImportTransactionReplaceRules(props.importTransactions || [], result.rules, result.scope, {
+            allCategoriesMap: allCategoriesMap.value,
+            allSecondaryCategoriesMapByName: allSecondaryCategoriesMapByName.value,
+            allAccountsMap: allAccountsMap.value,
+            allAccountsMapByName: allAccountsMapByName.value,
+            allTagsMap: allTagsMap.value,
+            updateTransaction: updateTransactionData
+        });
 
-        if (props.importTransactions) {
-            for (const importTransaction of props.importTransactions) {
-                let updated = false;
-
-                for (const rule of result.rules) {
-                    if (!rule || !rule.dataType || !rule.targetId) {
-                        continue;
-                    }
-
-                    if (rule.dataType === 'expenseCategory' || rule.dataType === 'incomeCategory' || rule.dataType === 'transferCategory') {
-                        if (importTransaction.type !== TransactionType.ModifyBalance && importTransaction.originalCategoryName === rule.sourceValue) {
-                            if (rule.dataType === 'expenseCategory' && importTransaction.type === TransactionType.Expense) {
-                                importTransaction.categoryId = rule.targetId;
-                                updated = true;
-                            } else if (rule.dataType === 'incomeCategory' && importTransaction.type === TransactionType.Income) {
-                                importTransaction.categoryId = rule.targetId;
-                                updated = true;
-                            } else if (rule.dataType === 'transferCategory' && importTransaction.type === TransactionType.Transfer) {
-                                importTransaction.categoryId = rule.targetId;
-                                updated = true;
-                            }
-                        }
-                    } else if (rule.dataType === 'account') {
-                        if (importTransaction.originalSourceAccountName === rule.sourceValue) {
-                            importTransaction.sourceAccountId = rule.targetId;
-                            updated = true;
-                        }
-
-                        if (importTransaction.type === TransactionType.Transfer && importTransaction.originalDestinationAccountName === rule.sourceValue) {
-                            importTransaction.destinationAccountId = rule.targetId;
-                            updated = true;
-                        }
-                    } else if (rule.dataType === 'tag' && importTransaction.tagIds) {
-                        for (let tagIndex = 0; tagIndex < importTransaction.tagIds.length; tagIndex++) {
-                            const originalTagName = importTransaction.originalTagNames ? (importTransaction.originalTagNames[tagIndex] ?? '') : '';
-
-                            if (originalTagName === rule.sourceValue) {
-                                importTransaction.tagIds[tagIndex] = rule.targetId;
-                                updated = true;
-                            }
-                        }
-                    }
-                }
-
-                if (updated) {
-                    updatedCount++;
-                    updateTransactionData(importTransaction);
-                }
-            }
-        }
-
-        if (updatedCount > 0) {
-            snackbar.value?.showMessage('format.misc.youHaveUpdatedTransactions', {
-                count: formatNumberToLocalizedNumerals(updatedCount)
+        if (applyResult.updatedTransactionCount > 0) {
+            desktopPageStore.addToast('format.misc.youHaveUpdatedTransactions', {
+                count: formatNumberToLocalizedNumerals(applyResult.updatedTransactionCount)
             });
         }
     });
@@ -2115,71 +2102,26 @@ function showBatchCreateInvalidItemDialog(type: BatchCreateDialogDataType, inval
         }
 
         if (updatedCount > 0) {
-            snackbar.value?.showMessage('format.misc.youHaveUpdatedTransactions', {
+            desktopPageStore.addToast('format.misc.youHaveUpdatedTransactions', {
                 count: formatNumberToLocalizedNumerals(updatedCount)
             });
         }
     });
 }
 
-function convertTransactionType(fromType: TransactionType, toType: TransactionType): void {
-    if (!props.importTransactions || props.importTransactions.length < 1) {
+function applyPresetRules(rules: ImportTransactionReplaceRule[]): void {
+    if (!rules.length) {
         return;
     }
 
-    const categoryType = transactionTypeToCategoryType(toType);
-
-    if (!categoryType) {
-        return;
-    }
-
-    const categoryMapByName: Record<string, TransactionCategory> = getSecondaryTransactionMapByName(allCategories.value[categoryType]);
-
-    for (const importTransaction of props.importTransactions) {
-        if (!importTransaction.selected || importTransaction.type !== fromType) {
-            continue;
-        }
-
-        importTransaction.type = toType;
-        importTransaction.categoryId = categoryMapByName[importTransaction.originalCategoryName]?.id || '0';
-
-        if (importTransaction.type === TransactionType.Transfer) {
-            importTransaction.destinationAccountId = allAccountsMapByName.value[importTransaction.originalDestinationAccountName || '']?.id || '0';
-            importTransaction.destinationAmount = importTransaction.sourceAmount;
-        } else {
-            if (fromType === TransactionType.Transfer && toType === TransactionType.Income) {
-                importTransaction.sourceAccountId = importTransaction.destinationAccountId;
-                importTransaction.sourceAmount = importTransaction.destinationAmount;
-            }
-
-            importTransaction.destinationAccountId = '0';
-            importTransaction.destinationAmount = 0;
-        }
-
-        updateTransactionData(importTransaction);
-    }
-}
-
-function convertTransactionAmountSign(toSign: number): void {
-    if (!props.importTransactions || props.importTransactions.length < 1) {
-        return;
-    }
-
-    for (const importTransaction of props.importTransactions) {
-        if (!importTransaction.selected) {
-            continue;
-        }
-
-        if (toSign > 0) {
-            importTransaction.sourceAmount = Math.abs(importTransaction.sourceAmount);
-            importTransaction.destinationAmount = Math.abs(importTransaction.destinationAmount);
-        } else if (toSign < 0) {
-            importTransaction.sourceAmount = -Math.abs(importTransaction.sourceAmount);
-            importTransaction.destinationAmount = -Math.abs(importTransaction.destinationAmount);
-        }
-
-        updateTransactionData(importTransaction);
-    }
+    applyImportTransactionReplaceRules(props.importTransactions || [], rules, 'all', {
+        allCategoriesMap: allCategoriesMap.value,
+        allSecondaryCategoriesMapByName: allSecondaryCategoriesMapByName.value,
+        allAccountsMap: allAccountsMap.value,
+        allAccountsMapByName: allAccountsMapByName.value,
+        allTagsMap: allTagsMap.value,
+        updateTransaction: updateTransactionData
+    });
 }
 
 function changeCustomDateFilter(minTime: number, maxTime: number): void {
@@ -2226,7 +2168,7 @@ function exportData(fileType: KnownFileType): void {
         const accountName = transaction.sourceAccountId && transaction.sourceAccountId !== '0' && allAccountsMap.value[transaction.sourceAccountId] ? (allAccountsMap.value[transaction.sourceAccountId]?.name ?? transaction.originalSourceAccountName) : transaction.originalSourceAccountName;
         const amountCurrency = transaction.sourceAccountId && transaction.sourceAccountId !== '0' && allAccountsMap.value[transaction.sourceAccountId] ? (allAccountsMap.value[transaction.sourceAccountId]?.currency ?? transaction.originalSourceAccountCurrency) : transaction.originalSourceAccountCurrency;
         const amount = formatAmountToWesternArabicNumeralsWithoutDigitGrouping(parseBigDecimal(transaction.sourceAmount), amountCurrency);
-        const geographicLocation = transaction.geoLocation ? `${transaction.geoLocation.longitude} ${transaction.geoLocation.latitude}` : '';
+        const geographicLocation = transaction.geoLocation ? `${formatNumberToWesternArabicNumeralsWithoutDigitGrouping(transaction.geoLocation.longitude)} ${formatNumberToWesternArabicNumeralsWithoutDigitGrouping(transaction.geoLocation.latitude)}` : '';
         let categoryName = transaction.categoryId && transaction.categoryId !== '0' && allCategoriesMap.value[transaction.categoryId] ? (allCategoriesMap.value[transaction.categoryId]?.name ?? transaction.originalCategoryName) : transaction.originalCategoryName;
         let relatedAccountName: string | undefined = undefined;
         let relatedAccountCurrency: string | undefined = undefined;
@@ -2280,8 +2222,16 @@ function exportData(fileType: KnownFileType): void {
     startDownloadFile(fileType.formatFileName(tt('dataExport.defaultImportCheckResultFileName')), fileType.createBlob(header + rows.join('\n')));
 }
 
+function focusTableScrollContainerWhenNonEditing(event: MouseEvent): void {
+    if (isEditing.value) {
+        return;
+    }
+
+    focusTableScrollContainer(event);
+}
+
 function onShowDateRangeError(message: string): void {
-    snackbar.value?.showError(message);
+    desktopPageStore.addErrorToast(message);
 }
 
 function reset(): void {
@@ -2302,12 +2252,21 @@ function setCountPerPage(count: number): void {
     countPerPage.value = count;
 }
 
+watch(filters, () => {
+    clearSelectedTransactionsNotDisplayed();
+    currentPage.value = 1;
+}, {
+    deep: true
+});
+
 defineExpose({
     filterMenus,
     toolMenus,
     isEditing,
     canImport,
+    showBatchApplyRulesDialog,
     updateAllTransactionsIsValid,
+    applyPresetRules,
     reset,
     setCountPerPage
 });

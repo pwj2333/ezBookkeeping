@@ -1,11 +1,11 @@
 <template>
-    <v-dialog width="800" :persistent="displayOrderModified" v-model="showState">
+    <v-dialog width="800" :persistent="loading || updating || displayOrderModified" v-model="showState">
         <one-column-dialog-layout content-class="pa-0" :disabled="loading || updating"
                                   :title="tt('Change Group Display Order')" :cancel-button-title="tt('Close')"
                                   @cancel="close">
             <template #after-title>
-                <v-btn density="compact" color="default" variant="text"
-                       class="ms-2" :icon="true" :disabled="loading || updating"
+                <v-btn density="compact" color="default" variant="text" class="ms-2"
+                       :aria-label="tt('Refresh')" :icon="true" :disabled="loading || updating"
                        :loading="loading" @click="reload">
                     <template #loader>
                         <v-progress-circular indeterminate size="20"/>
@@ -14,7 +14,7 @@
                     <v-tooltip activator="parent">{{ tt('Refresh') }}</v-tooltip>
                 </v-btn>
                 <v-btn density="compact" color="primary" variant="text" class="ms-1" :icon="true"
-                       :disabled="loading || updating || !displayOrderModified" @click="saveDisplayOrder">
+                       :aria-label="tt('Save Display Order')" :disabled="loading || updating || !displayOrderModified" @click="saveDisplayOrder">
                     <v-icon :icon="mdiCheck" size="22" />
                     <v-tooltip activator="parent">{{ tt('Save Display Order') }}</v-tooltip>
                 </v-btn>
@@ -54,7 +54,7 @@
 
                                         <span class="ms-2">
                                             <v-icon :class="!loading && !updating && allTagGroups && allTagGroups.length > 0 ? 'drag-handle' : 'disabled'"
-                                                    :icon="mdiDrag"/>
+                                                    :aria-label="tt('Drag to Reorder')" :icon="mdiDrag"/>
                                             <v-tooltip activator="parent" v-if="!loading && !updating && allTagGroups && allTagGroups.length > 0">{{ tt('Drag to Reorder') }}</v-tooltip>
                                         </span>
                                     </div>
@@ -66,18 +66,15 @@
             </template>
         </one-column-dialog-layout>
     </v-dialog>
-
-    <snack-bar ref="snackbar" />
 </template>
 
 <script setup lang="ts">
-import SnackBar from '@/components/desktop/SnackBar.vue';
-
-import { ref, computed, useTemplateRef } from 'vue';
+import { ref, computed } from 'vue';
 
 import { useI18n } from '@/locales/helpers.ts';
 
 import { useTransactionTagsStore } from '@/stores/transactionTag.ts';
+import { useDesktopPageStore } from '@/stores/desktopPage.ts';
 
 import { type TransactionTagGroup } from '@/models/transaction_tag_group.ts';
 
@@ -87,15 +84,12 @@ import {
     mdiDrag
 } from '@mdi/js';
 
-type SnackBarType = InstanceType<typeof SnackBar>;
-
 const { tt } = useI18n();
 
 const transactionTagsStore = useTransactionTagsStore();
+const desktopPageStore = useDesktopPageStore();
 
 let resolveFunc: (() => void) | null = null;
-
-const snackbar = useTemplateRef<SnackBarType>('snackbar');
 
 const showState = ref<boolean>(false);
 const loading = ref<boolean>(true);
@@ -117,7 +111,7 @@ function open(): Promise<void> {
         loading.value = false;
 
         if (!error.processed) {
-            snackbar.value?.showError(error);
+            desktopPageStore.addErrorToast(error);
         }
     });
 
@@ -135,7 +129,7 @@ function reload(): void {
         loading.value = false;
         displayOrderModified.value = false;
 
-        snackbar.value?.showMessage('Tag group list has been updated');
+        desktopPageStore.addToast('Tag group list has been updated');
     }).catch(error => {
         loading.value = false;
 
@@ -144,7 +138,7 @@ function reload(): void {
         }
 
         if (!error.processed) {
-            snackbar.value?.showError(error);
+            desktopPageStore.addErrorToast(error);
         }
     });
 }
@@ -163,7 +157,7 @@ function saveDisplayOrder(): void {
         loading.value = false;
 
         if (!error.processed) {
-            snackbar.value?.showError(error);
+            desktopPageStore.addErrorToast(error);
         }
     });
 }
@@ -185,7 +179,7 @@ function onMove(event: { moved: { element: { id: string }; oldIndex: number; new
     const moveEvent = event.moved;
 
     if (!moveEvent.element || !moveEvent.element.id) {
-        snackbar.value?.showMessage('Unable to move tag group');
+        desktopPageStore.addToast('Unable to move tag group');
         return;
     }
 
@@ -196,7 +190,7 @@ function onMove(event: { moved: { element: { id: string }; oldIndex: number; new
     }).then(() => {
         displayOrderModified.value = true;
     }).catch(error => {
-        snackbar.value?.showError(error);
+        desktopPageStore.addErrorToast(error);
     });
 }
 

@@ -3,7 +3,9 @@ import { TimezoneTypeForStatistics } from './timezone.ts';
 import { CurrencySortingType } from './currency.ts';
 import { KeywordMatchMode } from './text.ts';
 import { ImageUploadQualityType } from './image.ts';
+import { CreditCardAmountDisplayType } from './account.ts';
 import {
+    TransactionAmountType,
     TransactionQuickSaveButtonStyle,
     TransactionQuickAddButtonActionType
 } from './transaction.ts';
@@ -19,6 +21,8 @@ import {
     DEFAULT_RECONCILIATION_STATEMENT_DATE_RANGE_IN_MOBILE,
 } from './statistics.ts';
 import { DEFAULT_TRANSACTION_EXPLORER_DATE_RANGE } from './explorer.ts';
+
+import { PresetAmountColor } from '@/core/color.ts';
 import { DEFAULT_CURRENCY_CODE } from '@/consts/currency.ts';
 
 export type ApplicationSettingKey = string;
@@ -32,19 +36,19 @@ export interface BaseApplicationSetting {
 export interface ApplicationSettings extends BaseApplicationSetting {
     // Debug Settings
     debug: boolean;
-    // Basic Settings
+    // General Settings
     theme: string;
     fontSize: number;
     timeZone: string;
     autoUpdateExchangeRatesData: boolean;
     showAccountBalance: boolean;
+    accountCategoryOrders: string;
+    chartColors: string;
     swipeBack: boolean;
     animate: boolean;
     // Application Lock
     applicationLock: boolean;
     applicationLockWebAuthn: boolean;
-    // General Settings
-    chartColors: string;
     // Navigation Bar
     showAddTransactionButtonInDesktopNavbar: boolean;
     // Overview Page
@@ -54,16 +58,20 @@ export interface ApplicationSettings extends BaseApplicationSetting {
     timezoneUsedForStatisticsInHomePage: number;
     overviewAccountFilterInHomePage: Record<string, boolean>;
     overviewTransactionCategoryFilterInHomePage: Record<string, boolean>;
+    overviewTransactionTagFilterInHomePage: string;
     // Transaction List Page
     quickSaveButtonStyleInMobileTransactionListPage: number;
     quickAddButtonActionInMobileTransactionEditPage: number;
     itemsCountInTransactionListPage: number;
     showTotalAmountInTransactionListPage: boolean;
+    totalAmountTypeInTransactionListPage: number;
     showTagInTransactionListPage: boolean;
+    showPictureIndicatorInTransactionListPage: boolean;
     defaultKeywordMatchModeInTransactionListPage: number;
     // Transaction Edit Page
     autoSaveTransactionDraft: string;
     autoGetCurrentGeoLocation: boolean;
+    showSelectedTagsOnTopInMobile: boolean;
     alwaysShowTransactionPicturesInMobileTransactionEditPage: boolean;
     transactionPictureQuality: number;
     // AI Clipboard Text Recognition
@@ -78,14 +86,15 @@ export interface ApplicationSettings extends BaseApplicationSetting {
     showTagInInsightsExplorerPage: boolean;
     // Account List Page
     totalAmountExcludeAccountIds: Record<string, boolean>;
-    accountCategoryOrders: string;
     hideCategoriesWithoutAccounts: boolean;
+    defaultCreditCardAmountDisplayTypeInMobile: number;
     reconciliationStatementButtonDefaultDateRangeTypeInDesktop: number;
     reconciliationStatementPageDefaultDateRangeTypeInMobile: number;
     // Exchange Rates Data Page
     currencySortByInExchangeRatesPage: number;
     // Browser Cache Management
     mapCacheExpiration: number,
+    transactionPictureCacheExpiration: number,
     exchangeRatesDataCacheExpiration: number,
     // Statistics Settings
     statistics: {
@@ -119,6 +128,8 @@ export interface ApplicationCloudSetting {
 export interface LocaleDefaultSettings {
     currency: string;
     firstDayOfWeek: WeekDayValue;
+    preferredExpenseAmountColor: PresetAmountColor;
+    preferredIncomeAmountColor: PresetAmountColor;
 }
 
 export interface ApplicationLockState {
@@ -131,10 +142,10 @@ export interface WebAuthnConfig {
 }
 
 export const ALL_ALLOWED_CLOUD_SYNC_APP_SETTING_KEY_TYPES: Record<string, UserApplicationCloudSettingType> = {
-    // Basic Settings
-    'showAccountBalance': UserApplicationCloudSettingType.Boolean,
-    'autoUpdateExchangeRatesData': UserApplicationCloudSettingType.Boolean,
     // General Settings
+    'showAccountBalance': UserApplicationCloudSettingType.Boolean,
+    'accountCategoryOrders': UserApplicationCloudSettingType.String,
+    'autoUpdateExchangeRatesData': UserApplicationCloudSettingType.Boolean,
     'chartColors': UserApplicationCloudSettingType.String,
     // Navigation Bar
     'showAddTransactionButtonInDesktopNavbar': UserApplicationCloudSettingType.Boolean,
@@ -145,16 +156,20 @@ export const ALL_ALLOWED_CLOUD_SYNC_APP_SETTING_KEY_TYPES: Record<string, UserAp
     'timezoneUsedForStatisticsInHomePage': UserApplicationCloudSettingType.Number,
     'overviewAccountFilterInHomePage': UserApplicationCloudSettingType.StringBooleanMap,
     'overviewTransactionCategoryFilterInHomePage': UserApplicationCloudSettingType.StringBooleanMap,
+    'overviewTransactionTagFilterInHomePage': UserApplicationCloudSettingType.String,
     // Transaction List Page
     'itemsCountInTransactionListPage': UserApplicationCloudSettingType.Number,
     'showTotalAmountInTransactionListPage': UserApplicationCloudSettingType.Boolean,
+    'totalAmountTypeInTransactionListPage': UserApplicationCloudSettingType.Number,
     'showTagInTransactionListPage': UserApplicationCloudSettingType.Boolean,
+    'showPictureIndicatorInTransactionListPage': UserApplicationCloudSettingType.Boolean,
     'defaultKeywordMatchModeInTransactionListPage': UserApplicationCloudSettingType.Number,
     // Transaction Edit Page
     'quickSaveButtonStyleInMobileTransactionListPage': UserApplicationCloudSettingType.Number,
     'quickAddButtonActionInMobileTransactionEditPage': UserApplicationCloudSettingType.Number,
     'autoSaveTransactionDraft': UserApplicationCloudSettingType.String,
     'autoGetCurrentGeoLocation': UserApplicationCloudSettingType.Boolean,
+    'showSelectedTagsOnTopInMobile': UserApplicationCloudSettingType.Boolean,
     'alwaysShowTransactionPicturesInMobileTransactionEditPage': UserApplicationCloudSettingType.Boolean,
     'transactionPictureQuality': UserApplicationCloudSettingType.Number,
     // AI Clipboard Text Recognition
@@ -169,14 +184,15 @@ export const ALL_ALLOWED_CLOUD_SYNC_APP_SETTING_KEY_TYPES: Record<string, UserAp
     'showTagInInsightsExplorerPage': UserApplicationCloudSettingType.Boolean,
     // Account List Page
     'totalAmountExcludeAccountIds': UserApplicationCloudSettingType.StringBooleanMap,
-    'accountCategoryOrders': UserApplicationCloudSettingType.String,
     'hideCategoriesWithoutAccounts': UserApplicationCloudSettingType.Boolean,
+    'defaultCreditCardAmountDisplayTypeInMobile': UserApplicationCloudSettingType.Number,
     'reconciliationStatementButtonDefaultDateRangeTypeInDesktop': UserApplicationCloudSettingType.Number,
     'reconciliationStatementPageDefaultDateRangeTypeInMobile': UserApplicationCloudSettingType.Number,
     // Exchange Rates Data Page
     'currencySortByInExchangeRatesPage': UserApplicationCloudSettingType.Number,
     // Browser Cache Management
     'mapCacheExpiration': UserApplicationCloudSettingType.Number,
+    'transactionPictureCacheExpiration': UserApplicationCloudSettingType.Number,
     'exchangeRatesDataCacheExpiration': UserApplicationCloudSettingType.Number,
     // Statistics Settings
     'statistics.defaultChartDataType': UserApplicationCloudSettingType.Number,
@@ -196,19 +212,19 @@ export const ALL_ALLOWED_CLOUD_SYNC_APP_SETTING_KEY_TYPES: Record<string, UserAp
 export const DEFAULT_APPLICATION_SETTINGS: ApplicationSettings = {
     // Debug Settings
     debug: false,
-    // Basic Settings
+    // General Settings
     theme: 'auto',
     fontSize: 1,
     timeZone: '',
     autoUpdateExchangeRatesData: true,
     showAccountBalance: true,
+    accountCategoryOrders: '',
+    chartColors: '',
     swipeBack: true,
     animate: true,
     // Application Lock
     applicationLock: false,
     applicationLockWebAuthn: false,
-    // General Settings
-    chartColors: '',
     // Navigation Bar
     showAddTransactionButtonInDesktopNavbar: true,
     // Overview Page
@@ -218,16 +234,20 @@ export const DEFAULT_APPLICATION_SETTINGS: ApplicationSettings = {
     timezoneUsedForStatisticsInHomePage: TimezoneTypeForStatistics.Default.type,
     overviewAccountFilterInHomePage: {},
     overviewTransactionCategoryFilterInHomePage: {},
+    overviewTransactionTagFilterInHomePage: '',
     // Transaction List Page
     itemsCountInTransactionListPage: 15,
     showTotalAmountInTransactionListPage: true,
+    totalAmountTypeInTransactionListPage: TransactionAmountType.InflowsAndOutflows,
     showTagInTransactionListPage: true,
+    showPictureIndicatorInTransactionListPage: false,
     defaultKeywordMatchModeInTransactionListPage: KeywordMatchMode.Default.type,
     // Transaction Edit Page
     quickSaveButtonStyleInMobileTransactionListPage: TransactionQuickSaveButtonStyle.Default.type,
     quickAddButtonActionInMobileTransactionEditPage: TransactionQuickAddButtonActionType.Default.type,
     autoSaveTransactionDraft: 'disabled',
     autoGetCurrentGeoLocation: false,
+    showSelectedTagsOnTopInMobile: false,
     alwaysShowTransactionPicturesInMobileTransactionEditPage: false,
     transactionPictureQuality: ImageUploadQualityType.Default.type,
     // AI Clipboard Text Recognition
@@ -242,14 +262,15 @@ export const DEFAULT_APPLICATION_SETTINGS: ApplicationSettings = {
     showTagInInsightsExplorerPage: true,
     // Account List Page
     totalAmountExcludeAccountIds: {},
-    accountCategoryOrders: '',
     hideCategoriesWithoutAccounts: false,
+    defaultCreditCardAmountDisplayTypeInMobile: CreditCardAmountDisplayType.Default.type,
     reconciliationStatementButtonDefaultDateRangeTypeInDesktop: DEFAULT_RECONCILIATION_STATEMENT_DATE_RANGE_IN_DESKTOP.type,
     reconciliationStatementPageDefaultDateRangeTypeInMobile: DEFAULT_RECONCILIATION_STATEMENT_DATE_RANGE_IN_MOBILE.type,
     // Exchange Rates Data Page
     currencySortByInExchangeRatesPage: CurrencySortingType.Default.type,
     // Browser Cache Management
     mapCacheExpiration: -1,
+    transactionPictureCacheExpiration: 2592000,
     exchangeRatesDataCacheExpiration: 0,
     // Statistics Settings
     statistics: {
@@ -270,5 +291,7 @@ export const DEFAULT_APPLICATION_SETTINGS: ApplicationSettings = {
 
 export const DEFAULT_LOCALE_SETTINGS: LocaleDefaultSettings = {
     currency: DEFAULT_CURRENCY_CODE,
-    firstDayOfWeek: WeekDay.DefaultFirstDay.type
+    firstDayOfWeek: WeekDay.DefaultFirstDay.type,
+    preferredExpenseAmountColor: PresetAmountColor.DefaultExpenseColor,
+    preferredIncomeAmountColor: PresetAmountColor.DefaultIncomeColor
 };

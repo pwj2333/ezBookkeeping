@@ -71,7 +71,7 @@ func TestReportsApiCSVMatchesFilteredRowsAndAuditsExport(t *testing.T) {
 	assert.Equal(t, "500", rows[1][8])
 	assert.Equal(t, "0", rows[1][9])
 
-	logs, err := store.Choose(1).NewSession(core.NewNullContext()).Where("enterprise_id = ? AND book_id = ?", 1, 10).FindAndCount(&[]models.AuditLog{})
+	logs, err := store.Choose(1).NewSession(core.NewNullContext()).Where("enterprise_id = ? AND book_id = ?", 1, 10).Count(new(models.AuditLog))
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), logs)
 }

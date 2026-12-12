@@ -1,6 +1,7 @@
 package qif
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/mayswind/ezbookkeeping/pkg/converters/datatable"
@@ -93,6 +94,15 @@ func (t *qifTransactionDataRowIterator) HasNext() bool {
 	return t.currentIndex+1 < len(t.dataTable.allData)
 }
 
+// CurrentRowId returns current row id
+func (t *qifTransactionDataRowIterator) CurrentRowId() string {
+	if t.currentIndex < 0 || t.currentIndex >= len(t.dataTable.allData) {
+		return ""
+	}
+
+	return fmt.Sprintf("record:%d", t.currentIndex+1)
+}
+
 // Next returns the next transaction data row
 func (t *qifTransactionDataRowIterator) Next(ctx core.Context, user *models.User) (daraRow datatable.TransactionDataRow, err error) {
 	if t.currentIndex+1 >= len(t.dataTable.allData) {
@@ -105,7 +115,7 @@ func (t *qifTransactionDataRowIterator) Next(ctx core.Context, user *models.User
 	rowItems, err := t.parseTransaction(ctx, user, data)
 
 	if err != nil {
-		log.Errorf(ctx, "[qif_transaction_data_table.Next] cannot parsing transaction in row#%d, because %s", t.currentIndex, err.Error())
+		log.Errorf(ctx, "[qif_transaction_data_table.Next] cannot parsing transaction in %s, because %s", t.CurrentRowId(), err.Error())
 		return nil, err
 	}
 
@@ -120,7 +130,7 @@ func (t *qifTransactionDataRowIterator) parseTransaction(ctx core.Context, user 
 	data := make(map[datatable.TransactionDataTableColumn]string, len(qifTransactionSupportedColumns))
 
 	if qifTransaction.Date == "" {
-		return nil, errs.ErrMissingTransactionTime
+		return nil, errs.NewImportError(errs.ErrMissingTransactionTime, t.CurrentRowId())
 	}
 
 	transactionTime, err := t.parseTransactionTime(ctx, qifTransaction.Date)
@@ -132,13 +142,13 @@ func (t *qifTransactionDataRowIterator) parseTransaction(ctx core.Context, user 
 	data[datatable.TRANSACTION_DATA_TABLE_TRANSACTION_TIME] = transactionTime
 
 	if qifTransaction.Amount == "" {
-		return nil, errs.ErrAmountInvalid
+		return nil, errs.NewImportError(errs.ErrAmountInvalid, t.CurrentRowId())
 	}
 
 	amount, err := utils.ParseAmount(strings.ReplaceAll(qifTransaction.Amount, ",", "")) // trim thousands separator
 
 	if err != nil {
-		return nil, errs.ErrAmountInvalid
+		return nil, errs.NewImportError(errs.ErrAmountInvalid, t.CurrentRowId(), qifTransaction.Amount)
 	}
 
 	if qifTransaction.Account != nil {
@@ -147,21 +157,27 @@ func (t *qifTransactionDataRowIterator) parseTransaction(ctx core.Context, user 
 		data[datatable.TRANSACTION_DATA_TABLE_ACCOUNT_NAME] = ""
 	}
 
-	if len(qifTransaction.Category) > 0 && qifTransaction.Category[0] == '[' && qifTransaction.Category[len(qifTransaction.Category)-1] == ']' {
+	category := qifTransaction.Category
+
+	if i := strings.Index(category, "/"); i >= 0 { // category/class
+		category = category[:i]
+	}
+
+	if len(category) > 0 && category[0] == '[' && category[len(category)-1] == ']' {
 		if qifTransaction.Payee == qifOpeningBalancePayeeText { // balance modification
 			data[datatable.TRANSACTION_DATA_TABLE_TRANSACTION_TYPE] = qifTransactionTypeNameMapping[models.TRANSACTION_TYPE_MODIFY_BALANCE]
 			data[datatable.TRANSACTION_DATA_TABLE_AMOUNT] = utils.FormatAmount(amount)
-			data[datatable.TRANSACTION_DATA_TABLE_ACCOUNT_NAME] = qifTransaction.Category[1 : len(qifTransaction.Category)-1]
+			data[datatable.TRANSACTION_DATA_TABLE_ACCOUNT_NAME] = category[1 : len(category)-1]
 		} else { // transfer
 			data[datatable.TRANSACTION_DATA_TABLE_TRANSACTION_TYPE] = qifTransactionTypeNameMapping[models.TRANSACTION_TYPE_TRANSFER]
 
 			if amount >= 0 { // transfer from [account name]
 				data[datatable.TRANSACTION_DATA_TABLE_AMOUNT] = utils.FormatAmount(amount)
 				data[datatable.TRANSACTION_DATA_TABLE_RELATED_ACCOUNT_NAME] = data[datatable.TRANSACTION_DATA_TABLE_ACCOUNT_NAME]
-				data[datatable.TRANSACTION_DATA_TABLE_ACCOUNT_NAME] = qifTransaction.Category[1 : len(qifTransaction.Category)-1]
+				data[datatable.TRANSACTION_DATA_TABLE_ACCOUNT_NAME] = category[1 : len(category)-1]
 			} else { // transfer to [account name]
 				data[datatable.TRANSACTION_DATA_TABLE_AMOUNT] = utils.FormatAmount(-amount)
-				data[datatable.TRANSACTION_DATA_TABLE_RELATED_ACCOUNT_NAME] = qifTransaction.Category[1 : len(qifTransaction.Category)-1]
+				data[datatable.TRANSACTION_DATA_TABLE_RELATED_ACCOUNT_NAME] = category[1 : len(category)-1]
 			}
 		}
 	} else { // income/expense
@@ -173,13 +189,13 @@ func (t *qifTransactionDataRowIterator) parseTransaction(ctx core.Context, user 
 			data[datatable.TRANSACTION_DATA_TABLE_AMOUNT] = utils.FormatAmount(-amount)
 		}
 
-		if strings.Index(qifTransaction.Category, ":") > 0 { // category:subcategory
-			categories := strings.Split(qifTransaction.Category, ":")
+		if strings.Index(category, ":") > 0 { // category:subcategory
+			categories := strings.Split(category, ":")
 			data[datatable.TRANSACTION_DATA_TABLE_CATEGORY] = categories[0]
 			data[datatable.TRANSACTION_DATA_TABLE_SUB_CATEGORY] = categories[len(categories)-1]
 		} else {
 			data[datatable.TRANSACTION_DATA_TABLE_CATEGORY] = ""
-			data[datatable.TRANSACTION_DATA_TABLE_SUB_CATEGORY] = qifTransaction.Category
+			data[datatable.TRANSACTION_DATA_TABLE_SUB_CATEGORY] = category
 		}
 	}
 
@@ -196,6 +212,9 @@ func (t *qifTransactionDataRowIterator) parseTransaction(ctx core.Context, user 
 
 func (t *qifTransactionDataRowIterator) parseTransactionTime(ctx core.Context, date string) (string, error) {
 	var year, month, day string
+
+	// Quicken pads a one-digit day or year with a space ("1/ 5' 8")
+	date = strings.ReplaceAll(strings.TrimSpace(date), " ", "0")
 
 	if (t.dataTable.dateFormatType == qifYearMonthDayDateFormat && utils.IsValidYearMonthDayLongOrShortDateFormat(date)) ||
 		(t.dataTable.dateFormatType == qifMonthDayYearDateFormat && utils.IsValidMonthDayYearLongOrShortDateFormat(date)) ||
@@ -222,7 +241,7 @@ func (t *qifTransactionDataRowIterator) parseTransactionTime(ctx core.Context, d
 
 	if year == "" || month == "" || day == "" {
 		log.Errorf(ctx, "[qif_transaction_data_table.parseTransactionTime] cannot parse date \"%s\"", date)
-		return "", errs.ErrTransactionTimeInvalid
+		return "", errs.NewImportError(errs.ErrTransactionTimeInvalid, t.CurrentRowId(), date)
 	}
 
 	return utils.FormatYearMonthDayToLongDateTime(year, month, day)

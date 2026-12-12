@@ -16,7 +16,7 @@
                     />
                     <v-select
                         class="flex-0-0"
-                        min-width="150"
+                        min-width="200"
                         item-title="name"
                         item-value="value"
                         density="compact"
@@ -75,7 +75,7 @@
         <template #header.operation>
             <div>
                 <span>{{ tt('Operation') }}</span>
-                <v-icon :icon="mdiMenuDown" size="20" />
+                <v-icon class="menu-toggle-icon" size="20" :icon="mdiMenuDown" />
                 <v-menu activator="parent" location="bottom">
                     <v-list>
                         <v-list-item :prepend-icon="mdiTextBoxEditOutline"
@@ -127,10 +127,12 @@
                         v-model="selectedTransactions[item.id]"></v-checkbox>
         </template>
         <template #item.time="{ item }">
-            <span>{{ getDisplayDateTime(item) }}</span>
-            <v-chip class="ms-1" variant="flat" color="grey" size="x-small"
-                    v-if="!isSameAsDefaultTimezoneOffsetMinutes(item)">{{ getDisplayTimezone(item) }}</v-chip>
-            <v-tooltip activator="parent" v-if="!isSameAsDefaultTimezoneOffsetMinutes(item)">{{ getDisplayTimeInDefaultTimezone(item) }}</v-tooltip>
+            <div class="d-flex align-center">
+                <span>{{ getDisplayDateTime(item) }}</span>
+                <v-chip class="ms-1" variant="flat" color="grey" size="x-small"
+                        v-if="!isSameAsDefaultTimezoneOffsetMinutes(item)">{{ getDisplayTimezone(item) }}</v-chip>
+                <v-tooltip activator="parent" v-if="!isSameAsDefaultTimezoneOffsetMinutes(item)">{{ getDisplayTimeInDefaultTimezone(item) }}</v-tooltip>
+            </div>
         </template>
         <template #item.type="{ item }">
             <v-chip label variant="outlined" size="x-small"
@@ -144,10 +146,10 @@
                           :color="item.secondaryCategory?.color ?? ''"
                           v-if="item.secondaryCategory?.color"></ItemIcon>
                 <v-icon size="24" :icon="mdiPencilBoxOutline" v-else-if="!item.secondaryCategory || !item.secondaryCategory?.color" />
-                <span class="ms-2" v-if="item.type === TransactionType.ModifyBalance">
+                <span class="ms-1" v-if="item.type === TransactionType.ModifyBalance">
                     {{ tt('Modify Balance') }}
                 </span>
-                <span class="ms-2" v-else-if="item.type !== TransactionType.ModifyBalance && item.secondaryCategory">
+                <span class="ms-1" v-else-if="item.type !== TransactionType.ModifyBalance && item.secondaryCategory">
                     {{ item.secondaryCategory?.name }}
                 </span>
             </div>
@@ -158,7 +160,7 @@
             <span v-if="item.type === TransactionType.Transfer && item.sourceAccount?.id !== item.destinationAccount?.id && getDisplaySourceAmount(item) !== getDisplayDestinationAmount(item)">{{ getDisplayDestinationAmount(item) }}</span>
             <v-tooltip activator="parent" v-if="!item.hideAmount && ((item.type !== TransactionType.Transfer && item.sourceAccount?.currency !== defaultCurrency) || (item.type === TransactionType.Transfer && item.sourceAccount?.currency !== defaultCurrency && item.destinationAccount?.currency !== defaultCurrency))">
                 <span>{{ getDisplaySourceAmount(item, true) }}</span>
-                <v-icon class="ms-1" size="13" :icon="mdiArrowRight" v-if="item.type === TransactionType.Transfer && item.sourceAccount?.id !== item.destinationAccount?.id && item.sourceAccount?.currency !== item.destinationAccount?.currency && item.sourceAmount !== item.destinationAmount"></v-icon>
+                <v-icon class="icon-with-direction mx-1" size="13" :icon="mdiArrowRight" v-if="item.type === TransactionType.Transfer && item.sourceAccount?.id !== item.destinationAccount?.id && item.sourceAccount?.currency !== item.destinationAccount?.currency && item.sourceAmount !== item.destinationAmount"></v-icon>
                 <span v-if="item.type === TransactionType.Transfer && item.sourceAccount?.id !== item.destinationAccount?.id && item.sourceAccount?.currency !== item.destinationAccount?.currency && item.sourceAmount !== item.destinationAmount">{{ getDisplayDestinationAmount(item, true) }}</span>
             </v-tooltip>
         </template>
@@ -211,11 +213,9 @@
     <batch-update-account-dialog ref="batchUpdateAccountDialog" />
     <batch-update-tags-dialog ref="batchUpdateTagsDialog" />
     <batch-delete-dialog ref="batchDeleteDialog" />
-    <snack-bar ref="snackbar" />
 </template>
 
 <script setup lang="ts">
-import SnackBar from '@/components/desktop/SnackBar.vue';
 import PaginationButtons from '@/components/desktop/PaginationButtons.vue';
 import BatchUpdateCategoryDialog from '@/views/desktop/insights/dialogs/BatchUpdateCategoryDialog.vue';
 import BatchUpdateAccountDialog from '@/views/desktop/insights/dialogs/BatchUpdateAccountDialog.vue';
@@ -225,6 +225,8 @@ import BatchDeleteDialog from '@/views/desktop/insights/dialogs/BatchDeleteDialo
 import { ref, computed, useTemplateRef, watch } from 'vue';
 
 import { useI18n } from '@/locales/helpers.ts';
+
+import { useDesktopPageStore } from '@/stores/desktopPage.ts';
 import { useExplorerDataTablePageBase } from '@/views/base/explorer/ExplorerDataTablePageBase.ts';
 
 import { keys } from '@/core/base.ts';
@@ -247,7 +249,6 @@ import {
     mdiDeleteOutline
 } from '@mdi/js';
 
-type SnackBarType = InstanceType<typeof SnackBar>;
 type BatchUpdateCategoryDialogType = InstanceType<typeof BatchUpdateCategoryDialog>;
 type BatchUpdateAccountDialogType = InstanceType<typeof BatchUpdateAccountDialog>;
 type BatchUpdateTagsDialogType = InstanceType<typeof BatchUpdateTagsDialog>;
@@ -265,7 +266,7 @@ const emit = defineEmits<{
     (e: 'update:transactions'): void;
 }>();
 
-const snackbar = useTemplateRef<SnackBarType>('snackbar');
+const desktopPageStore = useDesktopPageStore();
 const batchUpdateCategoryDialog = useTemplateRef<BatchUpdateCategoryDialogType>('batchUpdateCategoryDialog');
 const batchUpdateAccountDialog = useTemplateRef<BatchUpdateAccountDialogType>('batchUpdateAccountDialog');
 const batchUpdateTagsDialog = useTemplateRef<BatchUpdateTagsDialogType>('batchUpdateTagsDialog');
@@ -358,7 +359,7 @@ function batchUpdateTransactionCategories(type: CategoryType): void {
         updateIds: getAllSelectedTransactionIds()
     }).then(updatedCount => {
         if (updatedCount > 0) {
-            snackbar.value?.showMessage('format.misc.youHaveUpdatedTransactions', {
+            desktopPageStore.addToast('format.misc.youHaveUpdatedTransactions', {
                 count: formatNumberToLocalizedNumerals(updatedCount)
             });
         }
@@ -366,7 +367,7 @@ function batchUpdateTransactionCategories(type: CategoryType): void {
         emit('update:transactions');
     }).catch(error => {
         if (error) {
-            snackbar.value?.showError(error);
+            desktopPageStore.addErrorToast(error);
         }
     });
 }
@@ -377,7 +378,7 @@ function batchUpdateTransactionAccounts(isDestinationAccount: boolean): void {
         updateIds: getAllSelectedTransactionIds()
     }).then(updatedCount => {
         if (updatedCount > 0) {
-            snackbar.value?.showMessage('format.misc.youHaveUpdatedTransactions', {
+            desktopPageStore.addToast('format.misc.youHaveUpdatedTransactions', {
                 count: formatNumberToLocalizedNumerals(updatedCount)
             });
         }
@@ -385,7 +386,7 @@ function batchUpdateTransactionAccounts(isDestinationAccount: boolean): void {
         emit('update:transactions');
     }).catch(error => {
         if (error) {
-            snackbar.value?.showError(error);
+            desktopPageStore.addErrorToast(error);
         }
     });
 }
@@ -396,7 +397,7 @@ function batchUpdateTransactionTags(type: BatchUpdateTagsOperationType): void {
         updateIds: getAllSelectedTransactionIds()
     }).then(updatedCount => {
         if (updatedCount > 0) {
-            snackbar.value?.showMessage('format.misc.youHaveUpdatedTransactions', {
+            desktopPageStore.addToast('format.misc.youHaveUpdatedTransactions', {
                 count: formatNumberToLocalizedNumerals(updatedCount)
             });
         }
@@ -404,7 +405,7 @@ function batchUpdateTransactionTags(type: BatchUpdateTagsOperationType): void {
         emit('update:transactions');
     }).catch(error => {
         if (error) {
-            snackbar.value?.showError(error);
+            desktopPageStore.addErrorToast(error);
         }
     });
 }
@@ -414,7 +415,7 @@ function batchDeleteTransactions(): void {
         updateIds: getAllSelectedTransactionIds()
     }).then(updatedCount => {
         if (updatedCount > 0) {
-            snackbar.value?.showMessage('format.misc.youHaveDeletedTransactions', {
+            desktopPageStore.addToast('format.misc.youHaveDeletedTransactions', {
                 count: formatNumberToLocalizedNumerals(updatedCount)
             });
         }

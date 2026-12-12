@@ -1,7 +1,7 @@
 package mcp
 
 import (
-	"encoding/json"
+	"encoding/json/v2"
 	"math/big"
 	"reflect"
 	"time"
@@ -36,7 +36,7 @@ type MCPAddTransactionRequest struct {
 // MCPAddTransactionResponse represents the response structure for add transaction
 type MCPAddTransactionResponse struct {
 	Success                   bool   `json:"success" jsonschema_description:"Indicates whether this operation is successful"`
-	DryRun                    bool   `json:"dry_run,omitempty" jsonschema_description:"Indicates whether this operation is a dry run (transaction not saved actually)"`
+	DryRun                    bool   `json:"dry_run,omitzero" jsonschema_description:"Indicates whether this operation is a dry run (transaction not saved actually)"`
 	AccountBalance            string `json:"account_balance,omitempty" jsonschema_description:"Account balance (or outstanding balance for debt accounts) after the transaction"`
 	DestinationAccountBalance string `json:"destination_account_balance,omitempty" jsonschema_description:"Destination account balance (or outstanding balance for debt accounts) after the transaction (only for transfer transactions)"`
 }
@@ -44,6 +44,11 @@ type MCPAddTransactionResponse struct {
 type mcpAddTransactionToolHandler struct{}
 
 var MCPAddTransactionToolHandler = &mcpAddTransactionToolHandler{}
+
+// ToolType returns the MCP tool type
+func (h *mcpAddTransactionToolHandler) ToolType() core.MCPToolType {
+	return core.MCP_TOOL_TYPE_ADD_TRANSACTION
+}
 
 // Name returns the name of the MCP tool
 func (h *mcpAddTransactionToolHandler) Name() string {
@@ -53,6 +58,21 @@ func (h *mcpAddTransactionToolHandler) Name() string {
 // Description returns the description of the MCP tool
 func (h *mcpAddTransactionToolHandler) Description() string {
 	return "Add a new transaction in ezBookkeeping."
+}
+
+// DataOperationType returns how the MCP tool operates on business records
+func (h *mcpAddTransactionToolHandler) DataOperationType() MCPToolDataOperationType {
+	return MCP_TOOL_DATA_OPERATION_ADD
+}
+
+// IsIdempotent returns whether repeated calls with the same arguments have no additional effects
+func (h *mcpAddTransactionToolHandler) IsIdempotent() bool {
+	return false
+}
+
+// DependsOnExternalData returns whether the MCP tool may depend on third-party data
+func (h *mcpAddTransactionToolHandler) DependsOnExternalData() bool {
+	return false
 }
 
 // InputType returns the input type for the MCP tool request

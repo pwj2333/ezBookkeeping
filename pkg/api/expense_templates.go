@@ -165,7 +165,7 @@ func (a *ExpenseTemplatesApi) ListHandler(c *core.WebContext) (any, *errs.Error)
 	}
 	uid := c.GetCurrentUid()
 	items := make([]*models.ExpenseItemTemplate, 0)
-	if err := store.Choose(req.EnterpriseID).NewSession(c).Where("enterprise_id = ? AND book_id = ? AND deleted = ? AND (visibility = ? OR (visibility = ? AND owner_uid = ?))", req.EnterpriseID, req.BookID, false, models.EXPENSE_TEMPLATE_VISIBILITY_ENTERPRISE, models.EXPENSE_TEMPLATE_VISIBILITY_PRIVATE, uid).Asc("expense_item_template_id").Find(&items); err != nil {
+	if err := store.Choose(req.EnterpriseID).NewSession(c).Where("enterprise_id = ? AND book_id = ? AND deleted = ? AND (visibility = ? OR (visibility = ? AND owner_uid = ?))", req.EnterpriseID, req.BookID, false, models.EXPENSE_TEMPLATE_VISIBILITY_ENTERPRISE, models.EXPENSE_TEMPLATE_VISIBILITY_PRIVATE, uid).OrderBy("expense_item_template_id ASC").Find(&items); err != nil {
 		return nil, errs.ErrOperationFailed
 	}
 	result := make([]*ExpenseTemplateInfo, len(items))

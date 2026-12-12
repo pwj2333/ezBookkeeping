@@ -4,7 +4,7 @@
                                   :title="tt(title)" :cancel-button-title="tt('Cancel')"
                                   @cancel="cancel">
             <template #toolbar>
-                <v-text-field class="mx-2" density="compact"
+                <v-text-field class="mx-2" autocomplete="off" density="compact"
                               :disabled="loading || !hasAnyAvailableAccount"
                               :prepend-inner-icon="mdiMagnify"
                               :placeholder="tt('Find account')"
@@ -14,7 +14,7 @@
                        :disabled="!hasAnyAvailableAccount" @click="save">{{ tt(applyText) }}</v-btn>
 
                 <v-btn density="compact" color="default" variant="text" class="ms-2"
-                       :disabled="loading || !hasAnyAvailableAccount" :icon="true">
+                       :aria-label="tt('More')" :disabled="loading || !hasAnyAvailableAccount" :icon="true">
                     <v-icon :icon="mdiDotsVertical" />
                     <v-menu activator="parent">
                         <v-list>
@@ -53,7 +53,8 @@
                 </div>
 
                 <div v-else-if="!loading && hasAnyVisibleAccount">
-                    <v-expansion-panels class="account-categories" multiple v-model="expandAccountCategories">
+                    <v-expansion-panels class="account-categories" multiple v-model="expandAccountCategories"
+                                        @click="focusParentWhenClicked($event, 'v-list', '.v-card-text')">
                         <v-expansion-panel :key="accountCategory.category"
                                            :value="accountCategory.category"
                                            class="border"
@@ -112,14 +113,11 @@
             </template>
         </one-column-dialog-layout>
 
-        <snack-bar ref="snackbar" />
     </v-dialog>
 </template>
 
 <script setup lang="ts">
-import SnackBar from '@/components/desktop/SnackBar.vue';
-
-import { ref, computed, useTemplateRef, watch } from 'vue';
+import { ref, computed, watch } from 'vue';
 
 import { useI18n } from '@/locales/helpers.ts';
 import {
@@ -128,6 +126,7 @@ import {
 } from '@/views/base/settings/AccountFilterSettingPageBase.ts';
 
 import { useAccountsStore } from '@/stores/account.ts';
+import { useDesktopPageStore } from '@/stores/desktopPage.ts';
 
 import { AccountType, AccountCategory } from '@/core/account.ts';
 import type { Account } from '@/models/account.ts';
@@ -141,6 +140,7 @@ import {
     isAccountOrSubAccountsAllChecked,
     isAccountOrSubAccountsHasButNotAllChecked
 } from '@/lib/account.ts';
+import { focusParentWhenClicked } from '@/lib/ui/desktop.ts';
 
 import {
     mdiMagnify,
@@ -152,11 +152,10 @@ import {
     mdiDotsVertical
 } from '@mdi/js';
 
-type SnackBarType = InstanceType<typeof SnackBar>;
-
 const props = defineProps<{
     type: AccountFilterType;
     selectedAccountIds?: string[];
+    disableHiddenAccount?: boolean;
     autoSave?: boolean;
     show: boolean;
 }>();
@@ -184,11 +183,10 @@ const {
     isAccountChecked,
     loadFilterAccountIds,
     saveFilterAccountIds
-} = useAccountFilterSettingPageBase(props.type, props.selectedAccountIds);
+} = useAccountFilterSettingPageBase(props.type, computed(() => props.disableHiddenAccount));
 
 const accountsStore = useAccountsStore();
-
-const snackbar = useTemplateRef<SnackBarType>('snackbar');
+const desktopPageStore = useDesktopPageStore();
 
 const expandAccountCategories = ref<number[]>(AccountCategory.values(customAccountCategoryOrder.value).map(category => category.type));
 
@@ -203,14 +201,14 @@ function init(): void {
     }).then(() => {
         loading.value = false;
 
-        if (!loadFilterAccountIds()) {
-            snackbar.value?.showError('Parameter Invalid');
+        if (!loadFilterAccountIds(props.selectedAccountIds)) {
+            desktopPageStore.addErrorToast('Parameter Invalid');
         }
     }).catch(error => {
         loading.value = false;
 
         if (!error.processed) {
-            snackbar.value?.showError(error);
+            desktopPageStore.addErrorToast(error);
         }
     });
 }
@@ -266,7 +264,7 @@ function cancel(): void {
 
 watch(() => props.show, (newValue) => {
     if (newValue) {
-        loadFilterAccountIds();
+        loadFilterAccountIds(props.selectedAccountIds);
         showHidden.value = false;
         filterContent.value = '';
     }

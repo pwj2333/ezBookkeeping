@@ -34,7 +34,7 @@ var (
 			ApiUsingConfig: ApiUsingConfig{
 				container: settings.Container,
 			},
-			container: duplicatechecker.Container,
+			duplicateChecker: duplicatechecker.Container,
 		},
 		templates: services.TransactionTemplates,
 	}
@@ -60,7 +60,14 @@ func (a *TransactionTemplatesApi) TemplateListHandler(c *core.WebContext) (any, 
 	}
 
 	uid := c.GetCurrentUid()
-	templates, err := a.templates.GetAllTemplatesByUid(c, uid, templateListReq.TemplateType)
+
+	var templates []*models.TransactionTemplate
+
+	if templateListReq.TemplateType == models.TRANSACTION_TEMPLATE_TYPE_SCHEDULE {
+		templates, err = a.templates.GetAllScheduledTemplatesByUid(c, uid, templateListReq.ScheduledStatus, time.Now().Unix())
+	} else {
+		templates, err = a.templates.GetAllTemplatesByUid(c, uid, templateListReq.TemplateType)
+	}
 
 	if err != nil {
 		log.Errorf(c, "[transaction_templates.TemplateListHandler] failed to get templates for user \"uid:%d\", because %s", uid, err.Error())
@@ -77,6 +84,60 @@ func (a *TransactionTemplatesApi) TemplateListHandler(c *core.WebContext) (any, 
 	sort.Sort(templateResps)
 
 	return templateResps, nil
+}
+
+// ScheduledTransactionMonthListHandler returns future scheduled occurrences in a month
+func (a *TransactionTemplatesApi) ScheduledTransactionMonthListHandler(c *core.WebContext) (any, *errs.Error) {
+	var scheduledTemplateMonthListReq models.ScheduledTransactionMonthRequest
+	err := c.ShouldBindQuery(&scheduledTemplateMonthListReq)
+
+	if err != nil {
+		log.Warnf(c, "[transaction_templates.ScheduledTransactionMonthListHandler] parse request failed, because %s", err.Error())
+		return nil, errs.NewIncompleteOrIncorrectSubmissionError(err)
+	}
+
+	if !a.CurrentConfig().EnableScheduledTransaction {
+		return nil, errs.ErrScheduledTransactionNotEnabled
+	}
+
+	clientTimezone, err := c.GetClientTimezone()
+
+	if err != nil {
+		log.Warnf(c, "[transaction_templates.ScheduledTransactionMonthListHandler] cannot get client timezone, because %s", err.Error())
+		return nil, errs.ErrClientTimezoneOffsetInvalid
+	}
+
+	uid := c.GetCurrentUid()
+	now := time.Now().Unix()
+	templates, err := a.templates.GetAllScheduledTemplatesByUid(c, uid, models.SCHEDULED_TRANSACTION_STATUS_ACTIVE, now)
+
+	if err != nil {
+		log.Errorf(c, "[transaction_templates.ScheduledTransactionMonthListHandler] failed to get scheduled transactions in month \"%d-%d\" for user \"uid:%d\", because %s", scheduledTemplateMonthListReq.Year, scheduledTemplateMonthListReq.Month, uid, err.Error())
+		return nil, errs.Or(err, errs.ErrOperationFailed)
+	}
+
+	startTime := time.Date(scheduledTemplateMonthListReq.Year, time.Month(scheduledTemplateMonthListReq.Month), 1, 0, 0, 0, 0, clientTimezone)
+	endUnixTime := startTime.AddDate(0, 1, 0).Unix()
+	startUnixTime := startTime.Unix()
+
+	if now > startUnixTime {
+		startUnixTime = now
+	}
+
+	occurrenceResps := make(models.ScheduledTransactionOccurrenceResponseSlice, 0)
+
+	for _, template := range templates {
+		for _, scheduledTime := range template.GetScheduledTimes(startUnixTime, endUnixTime, false) {
+			occurrenceResps = append(occurrenceResps, &models.ScheduledTransactionOccurrenceResponse{
+				TemplateId:    template.TemplateId,
+				ScheduledTime: scheduledTime,
+			})
+		}
+	}
+
+	sort.Sort(occurrenceResps)
+
+	return occurrenceResps, nil
 }
 
 // TemplateGetHandler returns one specific transaction template of current user
@@ -133,8 +194,7 @@ func (a *TransactionTemplatesApi) TemplateCreateHandler(c *core.WebContext) (any
 
 	if templateCreateReq.TemplateType == models.TRANSACTION_TEMPLATE_TYPE_SCHEDULE {
 		if templateCreateReq.ScheduledFrequencyType == nil ||
-			templateCreateReq.ScheduledFrequency == nil ||
-			templateCreateReq.ScheduledTimezoneUtcOffset == nil {
+			templateCreateReq.ScheduledFrequency == nil {
 			return nil, errs.ErrScheduledTransactionFrequencyInvalid
 		}
 
@@ -155,6 +215,12 @@ func (a *TransactionTemplatesApi) TemplateCreateHandler(c *core.WebContext) (any
 		if *templateCreateReq.ScheduledFrequencyType == models.TRANSACTION_SCHEDULE_FREQUENCY_TYPE_EVERY_N_DAYS && templateCreateReq.ScheduledStartDate == nil {
 			return nil, errs.ErrScheduledTransactionStartDateRequired
 		}
+
+		if templateCreateReq.ScheduledTimezoneName == nil ||
+			len(*templateCreateReq.ScheduledTimezoneName) < 1 ||
+			templateCreateReq.ScheduledTimezoneUtcOffset == nil {
+			return nil, errs.ErrTransactionTimeZoneInvalid
+		}
 	}
 
 	if len(templateCreateReq.TagIds) > maximumTagsCountOfTemplate {
@@ -171,7 +237,7 @@ func (a *TransactionTemplatesApi) TemplateCreateHandler(c *core.WebContext) (any
 	}
 
 	serverUtcOffset := utils.GetServerTimezoneOffsetMinutes()
-	template, err := a.createNewTemplateModel(uid, &templateCreateReq, maxOrderId+1)
+	template, err := a.createNewTemplateModel(c, uid, &templateCreateReq, maxOrderId+1)
 
 	if err != nil {
 		log.Errorf(c, "[transaction_templates.TemplateCreateHandler] failed to create new template for user \"uid:%d\", because %s", uid, err.Error())
@@ -244,8 +310,7 @@ func (a *TransactionTemplatesApi) TemplateModifyHandler(c *core.WebContext) (any
 
 	if template.TemplateType == models.TRANSACTION_TEMPLATE_TYPE_SCHEDULE {
 		if templateModifyReq.ScheduledFrequencyType == nil ||
-			templateModifyReq.ScheduledFrequency == nil ||
-			templateModifyReq.ScheduledTimezoneUtcOffset == nil {
+			templateModifyReq.ScheduledFrequency == nil {
 			return nil, errs.ErrScheduledTransactionFrequencyInvalid
 		}
 
@@ -265,6 +330,12 @@ func (a *TransactionTemplatesApi) TemplateModifyHandler(c *core.WebContext) (any
 
 		if *templateModifyReq.ScheduledFrequencyType == models.TRANSACTION_SCHEDULE_FREQUENCY_TYPE_EVERY_N_DAYS && templateModifyReq.ScheduledStartDate == nil {
 			return nil, errs.ErrScheduledTransactionStartDateRequired
+		}
+
+		if templateModifyReq.ScheduledTimezoneName == nil ||
+			len(*templateModifyReq.ScheduledTimezoneName) < 1 ||
+			templateModifyReq.ScheduledTimezoneUtcOffset == nil {
+			return nil, errs.ErrTransactionTimeZoneInvalid
 		}
 	}
 
@@ -290,11 +361,20 @@ func (a *TransactionTemplatesApi) TemplateModifyHandler(c *core.WebContext) (any
 	if template.TemplateType == models.TRANSACTION_TEMPLATE_TYPE_SCHEDULE {
 		newTemplate.ScheduledFrequencyType = *templateModifyReq.ScheduledFrequencyType
 		newTemplate.ScheduledFrequency = a.getOrderedFrequencyValues(*templateModifyReq.ScheduledFrequency)
-		newTemplate.ScheduledAt = a.getUTCScheduledAt(*templateModifyReq.ScheduledTimezoneUtcOffset)
+		newTemplate.ScheduledTimezoneName = *templateModifyReq.ScheduledTimezoneName
 		newTemplate.ScheduledTimezoneUtcOffset = *templateModifyReq.ScheduledTimezoneUtcOffset
 
+		location, err := time.LoadLocation(newTemplate.ScheduledTimezoneName)
+
+		if err != nil {
+			log.Warnf(c, "[transaction_templates.TemplateModifyHandler] failed to load timezone location \"%s\" for user \"uid:%d\", because %s", newTemplate.ScheduledTimezoneName, uid, err.Error())
+			return nil, errs.ErrTransactionTimeZoneInvalid
+		}
+
+		newTemplate.ScheduledAt = utils.GetScheduledTransactionScheduledAt(template.CreatedUnixTime, location)
+
 		if templateModifyReq.ScheduledStartDate != nil {
-			startTime, err := utils.ParseFromLongDateFirstTime(*templateModifyReq.ScheduledStartDate, *templateModifyReq.ScheduledTimezoneUtcOffset)
+			startTime, err := utils.ParseFromLongDateFirstTimeInTimezone(*templateModifyReq.ScheduledStartDate, location)
 
 			if err != nil {
 				log.Errorf(c, "[transaction_templates.TemplateModifyHandler] failed to parse scheduled start date for user \"uid:%d\", because %s", uid, err.Error())
@@ -306,7 +386,7 @@ func (a *TransactionTemplatesApi) TemplateModifyHandler(c *core.WebContext) (any
 		}
 
 		if templateModifyReq.ScheduledEndDate != nil {
-			endTime, err := utils.ParseFromLongDateLastTime(*templateModifyReq.ScheduledEndDate, *templateModifyReq.ScheduledTimezoneUtcOffset)
+			endTime, err := utils.ParseFromLongDateLastTimeInTimezone(*templateModifyReq.ScheduledEndDate, location)
 
 			if err != nil {
 				log.Errorf(c, "[transaction_templates.TemplateModifyHandler] failed to parse scheduled end date for user \"uid:%d\", because %s", uid, err.Error())
@@ -340,6 +420,7 @@ func (a *TransactionTemplatesApi) TemplateModifyHandler(c *core.WebContext) (any
 				newTemplate.ScheduledStartTime == template.ScheduledStartTime &&
 				newTemplate.ScheduledEndTime == template.ScheduledEndTime &&
 				newTemplate.ScheduledAt == template.ScheduledAt &&
+				newTemplate.ScheduledTimezoneName == template.ScheduledTimezoneName &&
 				newTemplate.ScheduledTimezoneUtcOffset == template.ScheduledTimezoneUtcOffset {
 				return nil, errs.ErrNothingWillBeUpdated
 			}
@@ -481,7 +562,7 @@ func (a *TransactionTemplatesApi) TemplateDeleteHandler(c *core.WebContext) (any
 	return true, nil
 }
 
-func (a *TransactionTemplatesApi) createNewTemplateModel(uid int64, templateCreateReq *models.TransactionTemplateCreateRequest, order int32) (*models.TransactionTemplate, error) {
+func (a *TransactionTemplatesApi) createNewTemplateModel(c *core.WebContext, uid int64, templateCreateReq *models.TransactionTemplateCreateRequest, order int32) (*models.TransactionTemplate, error) {
 	template := &models.TransactionTemplate{
 		Uid:                  uid,
 		TemplateType:         templateCreateReq.TemplateType,
@@ -501,11 +582,20 @@ func (a *TransactionTemplatesApi) createNewTemplateModel(uid int64, templateCrea
 	if templateCreateReq.TemplateType == models.TRANSACTION_TEMPLATE_TYPE_SCHEDULE {
 		template.ScheduledFrequencyType = *templateCreateReq.ScheduledFrequencyType
 		template.ScheduledFrequency = a.getOrderedFrequencyValues(*templateCreateReq.ScheduledFrequency)
-		template.ScheduledAt = a.getUTCScheduledAt(*templateCreateReq.ScheduledTimezoneUtcOffset)
+		template.ScheduledTimezoneName = *templateCreateReq.ScheduledTimezoneName
 		template.ScheduledTimezoneUtcOffset = *templateCreateReq.ScheduledTimezoneUtcOffset
 
+		location, err := time.LoadLocation(template.ScheduledTimezoneName)
+
+		if err != nil {
+			log.Warnf(c, "[transaction_templates.createNewTemplateModel] failed to load timezone location \"%s\" for user \"uid:%d\", because %s", template.ScheduledTimezoneName, uid, err.Error())
+			return nil, errs.ErrTransactionTimeZoneInvalid
+		}
+
+		template.ScheduledAt = utils.GetScheduledTransactionScheduledAt(time.Now().Unix(), location)
+
 		if templateCreateReq.ScheduledStartDate != nil {
-			startTime, err := utils.ParseFromLongDateFirstTime(*templateCreateReq.ScheduledStartDate, *templateCreateReq.ScheduledTimezoneUtcOffset)
+			startTime, err := utils.ParseFromLongDateFirstTimeInTimezone(*templateCreateReq.ScheduledStartDate, location)
 
 			if err != nil {
 				return nil, err
@@ -516,7 +606,7 @@ func (a *TransactionTemplatesApi) createNewTemplateModel(uid int64, templateCrea
 		}
 
 		if templateCreateReq.ScheduledEndDate != nil {
-			endTime, err := utils.ParseFromLongDateLastTime(*templateCreateReq.ScheduledEndDate, *templateCreateReq.ScheduledTimezoneUtcOffset)
+			endTime, err := utils.ParseFromLongDateLastTimeInTimezone(*templateCreateReq.ScheduledEndDate, location)
 
 			if err != nil {
 				return nil, err
@@ -532,16 +622,6 @@ func (a *TransactionTemplatesApi) createNewTemplateModel(uid int64, templateCrea
 	}
 
 	return template, nil
-}
-
-func (a *TransactionTemplatesApi) getUTCScheduledAt(scheduledTimezoneUtcOffset int16) int16 {
-	templateTimeZone := time.FixedZone("Template Timezone", int(scheduledTimezoneUtcOffset)*60)
-	transactionTime := time.Date(2020, 1, 1, 0, 0, 0, 0, templateTimeZone)
-	transactionTimeInUTC := transactionTime.In(time.UTC)
-
-	minutesElapsedOfDayInUtc := transactionTimeInUTC.Hour()*60 + transactionTimeInUTC.Minute()
-
-	return int16(minutesElapsedOfDayInUtc)
 }
 
 func (a *TransactionTemplatesApi) getOrderedFrequencyValues(frequencyValue string) string {

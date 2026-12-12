@@ -4,7 +4,7 @@
                                   :title="tt(title)" :cancel-button-title="tt('Cancel')"
                                   @cancel="cancel">
             <template #toolbar>
-                <v-text-field class="mx-2" density="compact"
+                <v-text-field class="mx-2" autocomplete="off" density="compact"
                               :disabled="loading || !hasAnyAvailableTag"
                               :prepend-inner-icon="mdiMagnify"
                               :placeholder="tt('Find tag')"
@@ -14,7 +14,7 @@
                        :disabled="!hasAnyAvailableTag" @click="save">{{ tt(applyText) }}</v-btn>
 
                 <v-btn density="compact" color="default" variant="text" class="ms-2"
-                       :disabled="loading || !hasAnyAvailableTag" :icon="true">
+                       :aria-label="tt('More')" :disabled="loading || !hasAnyAvailableTag" :icon="true">
                     <v-icon :icon="mdiDotsVertical" />
                     <v-menu activator="parent">
                         <v-list>
@@ -53,7 +53,8 @@
                 </div>
 
                 <div v-else-if="!loading && hasAnyVisibleTag">
-                    <v-expansion-panels class="tag-categories" multiple v-model="expandTagGroups">
+                    <v-expansion-panels class="tag-categories" multiple v-model="expandTagGroups"
+                                        @click="focusParentWhenClicked($event, 'v-list', '.v-card-text')">
                         <template :key="tagGroup.id" v-for="tagGroup in allTagGroupsWithDefault">
                             <v-expansion-panel class="border" :value="tagGroup.id" v-if="allVisibleTags[tagGroup.id] && allVisibleTags[tagGroup.id]!.length > 0">
                                 <v-expansion-panel-title class="expand-panel-title-with-bg py-0">
@@ -93,7 +94,8 @@
                                             <v-list-item class="text-body-medium ps-0">
                                                 <template #prepend>
                                                     <v-badge class="right-bottom-icon" color="secondary"
-                                                             location="bottom right" offset-x="2" offset-y="2" :icon="mdiEyeOffOutline"
+                                                             location="bottom right" offset-x="2" offset-y="2"
+                                                             :aria-label="tt('Hidden')" :icon="mdiEyeOffOutline"
                                                              v-if="transactionTag.hidden">
                                                         <v-icon size="18" :icon="mdiPound"/>
                                                     </v-badge>
@@ -102,7 +104,7 @@
                                                 </template>
                                                 <template #append>
                                                     <v-btn-toggle class="toggle-buttons" style="min-height: 30px"
-                                                                  density="compact" variant="outlined" mandatory="force" divided
+                                                                  density="compact" variant="outlined" mandatory="force"
                                                                   :model-value="tagFilterStateMap[transactionTag.id]"
                                                                   @update:model-value="updateTransactionTagState(transactionTag, $event)">
                                                         <v-btn :value="TransactionTagFilterState.Include">{{ tt('Included') }}</v-btn>
@@ -121,14 +123,11 @@
             </template>
         </one-column-dialog-layout>
 
-        <snack-bar ref="snackbar" />
     </v-dialog>
 </template>
 
 <script setup lang="ts">
-import SnackBar from '@/components/desktop/SnackBar.vue';
-
-import { ref, computed, useTemplateRef, watch } from 'vue';
+import { ref, computed, watch } from 'vue';
 
 import { useI18n } from '@/locales/helpers.ts';
 import {
@@ -137,12 +136,15 @@ import {
 } from '@/views/base/settings/TransactionTagFilterSettingPageBase.ts';
 
 import { useTransactionTagsStore } from '@/stores/transactionTag.ts';
+import { useDesktopPageStore } from '@/stores/desktopPage.ts';
 
 import { values } from '@/core/base.ts';
 import { TransactionTagFilterType } from '@/core/transaction.ts';
 
 import type { TransactionTagGroup } from '@/models/transaction_tag_group.ts';
 import type { TransactionTag } from '@/models/transaction_tag.ts';
+
+import { focusParentWhenClicked } from '@/lib/ui/desktop.ts';
 
 import {
     mdiMagnify,
@@ -154,16 +156,15 @@ import {
     mdiPound
 } from '@mdi/js';
 
-type SnackBarType = InstanceType<typeof SnackBar>;
-
 const props = defineProps<{
     type: string;
+    tagFilter?: string;
     autoSave?: boolean;
     show: boolean;
 }>();
 
 const emit = defineEmits<{
-    (e: 'settings:change', changed: boolean): void;
+    (e: 'settings:change', changed: boolean, tagFilter?: string): void;
     (e: 'update:show', value: boolean): void;
 }>();
 
@@ -188,8 +189,7 @@ const {
 } = useTransactionTagFilterSettingPageBase(props.type);
 
 const transactionTagsStore = useTransactionTagsStore();
-
-const snackbar = useTemplateRef<SnackBarType>('snackbar');
+const desktopPageStore = useDesktopPageStore();
 
 const expandTagGroups = ref<string[]>(allVisibleTagGroupIds.value);
 
@@ -205,14 +205,14 @@ function init(): void {
         loading.value = false;
         expandTagGroups.value = allVisibleTagGroupIds.value;
 
-        if (!loadFilterTagIds()) {
-            snackbar.value?.showError('Parameter Invalid');
+        if (!loadFilterTagIds(props.tagFilter)) {
+            desktopPageStore.addErrorToast('Parameter Invalid');
         }
     }).catch(error => {
         loading.value = false;
 
         if (!error.processed) {
-            snackbar.value?.showError(error);
+            desktopPageStore.addErrorToast(error);
         }
     });
 }
@@ -266,8 +266,8 @@ function setAllTagsState(value: TransactionTagFilterState): void {
 }
 
 function save(): void {
-    const changed = saveFilterTagIds();
-    emit('settings:change', changed);
+    const [changed, textualTagFilter] = saveFilterTagIds();
+    emit('settings:change', changed, textualTagFilter);
 }
 
 function cancel(): void {
@@ -276,7 +276,7 @@ function cancel(): void {
 
 watch(() => props.show, (newValue) => {
     if (newValue) {
-        loadFilterTagIds();
+        loadFilterTagIds(props.tagFilter);
         showHidden.value = false;
         filterContent.value = '';
     }
