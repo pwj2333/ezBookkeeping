@@ -1,11 +1,6 @@
 services:
   ezbookkeeping:
-    build:
-      context: .
-      args:
-        BUILD_PIPELINE: "1"
-        CHECK_3RD_API: "0"
-    image: ezbookkeeping-assistant:local
+    image: ${EBK_IMAGE:?set the digest of a successfully published GHCR image}
     restart: unless-stopped
     ports:
       - "${EBK_BIND_ADDRESS:-127.0.0.1}:${EBK_HTTP_PORT:-8100}:8080"

@@ -4,11 +4,14 @@
 
 ## 配置与启动
 
-使用单副本部署。仓库的 Compose 使用新的 `fresh-*` 卷；部署时另设项目名，例如 `docker compose -p ezbookkeeping-ai up -d --build`，避免加载旧部署数据。旧服务器的容器、数据库和附件须先备份核验，服务器地址尚未提供时不执行切换。
+使用单副本部署。每次先提交并推送 GitHub，等待对应版本的 `Publish Docker Image` 工作流成功，再部署其 GHCR 镜像。生产服务器不执行构建。将提交对应镜像解析为不可变 digest，写入 `EBK_IMAGE`；不能直接使用未经核验的 `latest`。
+
+仓库的 Compose 使用新的 `fresh-*` 卷；部署时另设项目名，例如先运行 `docker compose -p ezbookkeeping-ai pull`，再运行 `docker compose -p ezbookkeeping-ai up -d --no-build`，避免加载旧部署数据。旧服务器的容器、数据库和附件须先备份核验，镜像未发布成功时不切换。保留旧容器和数据用于回滚。
 
 在服务器项目目录创建 `.env`（权限 `600`），设置：
 
 ```dotenv
+EBK_IMAGE=ghcr.io/pwj2333/ezbookkeeping@sha256:替换为成功发布镜像的digest
 EBK_SECURITY_SECRET_KEY=替换为openssl_rand_hex_32生成的随机值
 EBK_ASSISTANT_ADMIN_UIDS=
 EBK_SERVER_ROOT_URL=https://你的记账域名/
@@ -79,4 +82,4 @@ npm run build
 
 2026-12-12 本地验证：全后端 1,400 项、全前端 38,727 项通过；类型检查、ESLint、Go vet 和生产构建通过。针对最终回调兼容修正再次运行助手测试。使用独立 SQLite 实例与本地模拟模型跑通注册、管理员权限、加密配置、工具往返、待确认任务、确认后创建真实标签、请求去重。生产前端为控制内存将压缩并发限制为 2；受限构建机可设置 `NODE_OPTIONS=--max-old-space-size=4096`。
 
-尚未完成：桌面/手机浏览器视觉验收（本机浏览器工具无法验证目标地址）、真实模型和双平台公网联调、服务器备份及正式部署。本机没有 Docker，Compose 配置尚未在容器运行环境实测。服务器地址由用户后续提供。
+本地开发结束时尚未完成：桌面/手机浏览器视觉验收（本机浏览器工具无法验证目标地址）、真实模型和双平台公网联调、服务器备份及正式部署。后续部署按上述镜像发布流程执行，并单独保留实际部署回执。
