@@ -39,9 +39,6 @@ type Config struct {
 	FeishuVerifyToken string `json:"feishuVerifyToken"`
 	FeishuEncryptKey  string `json:"feishuEncryptKey"`
 	WecomEnabled      bool   `json:"wecomEnabled"`
-	WecomCorpID       string `json:"wecomCorpId"`
-	WecomAgentID      int64  `json:"wecomAgentId"`
-	WecomSecret       string `json:"wecomSecret"`
 	WecomToken        string `json:"wecomToken"`
 	WecomAESKey       string `json:"wecomAesKey"`
 }
@@ -117,6 +114,13 @@ func (e *Engine) loadConfig() (Config, error) {
 		return conf, err
 	}
 	err = json.Unmarshal([]byte(plain), &conf)
+	// Legacy application credentials cannot authenticate a smart bot. Require reconfiguration.
+	var legacy struct {
+		CorpID string `json:"wecomCorpId"`
+	}
+	if json.Unmarshal([]byte(plain), &legacy) == nil && legacy.CorpID != "" {
+		conf.WecomEnabled = false
+	}
 	return conf, err
 }
 
@@ -138,8 +142,8 @@ func validateConfig(c Config) error {
 	}
 	if c.WecomEnabled {
 		key, err := base64.StdEncoding.DecodeString(c.WecomAESKey + "=")
-		if err != nil || len(key) != 32 || c.WecomCorpID == "" || c.WecomAgentID <= 0 || c.WecomSecret == "" || c.WecomToken == "" {
-			return errors.New("请填写完整企微凭据及 43 位 EncodingAESKey")
+		if err != nil || len(key) != 32 || len(c.WecomAESKey) != 43 || strings.TrimSpace(c.WecomToken) == "" || len(c.WecomToken) > 256 {
+			return errors.New("请填写智能机器人 API 模式的 Token 及 43 位 EncodingAESKey")
 		}
 	}
 	return nil

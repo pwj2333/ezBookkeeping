@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/rand"
 	"crypto/sha1"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -12,11 +13,9 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
-	"encoding/xml"
 	"errors"
 	"io"
 	"net/http"
-	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -197,11 +196,49 @@ func (e *Engine) feishu(c *gin.Context) {
 		c.Status(400)
 		return
 	}
-	if err = e.receiveBot("feishu", event.Header.Tenant+":"+conf.FeishuAppID, event.Event.Sender.ID.OpenID, event.Event.Message.ID, content.Text); err != nil {
+	if _, err = e.receiveBot("feishu", event.Header.Tenant+":"+conf.FeishuAppID, event.Event.Sender.ID.OpenID, event.Event.Message.ID, content.Text); err != nil {
 		c.Status(503)
 		return
 	}
 	c.JSON(200, gin.H{"code": 0})
+}
+
+// The credential fingerprint separates smart bots from legacy application bindings and key rotations.
+func wecomTenant(c Config, botID string) string {
+	return "aibot:" + hash(c.WecomAESKey + ":" + c.WecomToken)[:16] + ":" + botID
+}
+
+func encryptWecom(plain []byte, key string) (string, error) {
+	k, err := base64.StdEncoding.DecodeString(key + "=")
+	if err != nil || len(k) != 32 {
+		return "", errors.New("invalid WeCom key")
+	}
+	block, err := aes.NewCipher(k)
+	if err != nil {
+		return "", err
+	}
+	data := make([]byte, 20, 20+len(plain)+32)
+	if _, err = rand.Read(data[:16]); err != nil {
+		return "", err
+	}
+	binary.BigEndian.PutUint32(data[16:20], uint32(len(plain)))
+	// Internal smart bots use an empty receiveid, not the enterprise Corp ID.
+	data = append(data, plain...)
+	padding := 32 - len(data)%32
+	data = append(data, bytes.Repeat([]byte{byte(padding)}, padding)...)
+	cipher.NewCBCEncrypter(block, k[:16]).CryptBlocks(data, data)
+	return base64.StdEncoding.EncodeToString(data), nil
+}
+
+func wecomReply(c *gin.Context, conf Config, reply any) {
+	encrypted, err := encryptWecom([]byte(jsonString(reply)), conf.WecomAESKey)
+	if err != nil {
+		c.Status(500)
+		return
+	}
+	timestamp := time.Now().Unix()
+	nonce := c.Query("nonce")
+	c.JSON(200, gin.H{"encrypt": encrypted, "msgsignature": wecomSignature(conf.WecomToken, strconv.FormatInt(timestamp, 10), nonce, encrypted), "timestamp": timestamp, "nonce": nonce})
 }
 
 func (e *Engine) wecom(c *gin.Context) {
@@ -211,7 +248,7 @@ func (e *Engine) wecom(c *gin.Context) {
 		return
 	}
 	timestamp, nonce := c.Query("timestamp"), c.Query("nonce")
-	if !validTimestamp(timestamp) || nonce == "" {
+	if !validTimestamp(timestamp) || nonce == "" || len(nonce) > 256 {
 		c.Status(403)
 		return
 	}
@@ -219,9 +256,9 @@ func (e *Engine) wecom(c *gin.Context) {
 	if c.Request.Method == "POST" {
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1<<20)
 		var outer struct {
-			Encrypt string `xml:"Encrypt"`
+			Encrypt string `json:"encrypt"`
 		}
-		if xml.NewDecoder(c.Request.Body).Decode(&outer) != nil {
+		if json.NewDecoder(c.Request.Body).Decode(&outer) != nil {
 			c.Status(400)
 			return
 		}
@@ -231,7 +268,7 @@ func (e *Engine) wecom(c *gin.Context) {
 		c.Status(403)
 		return
 	}
-	plain, err := decryptWecom(encrypted, conf.WecomAESKey, conf.WecomCorpID)
+	plain, err := decryptWecom(encrypted, conf.WecomAESKey, "")
 	if err != nil {
 		c.Status(403)
 		return
@@ -241,49 +278,146 @@ func (e *Engine) wecom(c *gin.Context) {
 		return
 	}
 	var msg struct {
-		To      string `xml:"ToUserName"`
-		From    string `xml:"FromUserName"`
-		Type    string `xml:"MsgType"`
-		Content string `xml:"Content"`
-		ID      string `xml:"MsgId"`
-		AgentID int64  `xml:"AgentID"`
+		ID       string `json:"msgid"`
+		BotID    string `json:"aibotid"`
+		ChatType string `json:"chattype"`
+		From     struct {
+			UserID string `json:"userid"`
+		} `json:"from"`
+		Type string `json:"msgtype"`
+		Text struct {
+			Content string `json:"content"`
+		} `json:"text"`
+		Stream struct {
+			ID string `json:"id"`
+		} `json:"stream"`
+		Event struct {
+			Type string `json:"eventtype"`
+		} `json:"event"`
 	}
-	if xml.Unmarshal(plain, &msg) != nil || msg.To != conf.WecomCorpID || msg.AgentID != conf.WecomAgentID {
+	if json.Unmarshal(plain, &msg) != nil || msg.ID == "" || len(msg.ID) > 256 || msg.BotID == "" || len(msg.BotID) > 80 || msg.From.UserID == "" || len(msg.From.UserID) > 128 {
 		c.Status(400)
 		return
 	}
 	if msg.Type == "event" {
-		c.String(200, "success")
+		if msg.Event.Type == "enter_chat" && (msg.ChatType == "" || msg.ChatType == "single") {
+			wecomReply(c, conf, gin.H{"msgtype": "text", "text": gin.H{"content": "你好，我是记账助手。请先在网页 AI 助手中生成企微绑定码并发给我；绑定后可以直接查询和记账，需要确认时按回复提示操作。"}})
+		} else {
+			c.Status(200)
+		}
 		return
 	}
-	if msg.Type != "text" {
-		msg.Content = "[暂不支持的消息类型，请发送文字或在网页导入票据]"
-	}
-	if msg.ID == "" || msg.From == "" {
-		c.Status(400)
+	if msg.ChatType != "single" {
+		c.Status(200)
 		return
 	}
-	if err = e.receiveBot("wecom", conf.WecomCorpID+":"+strconv.FormatInt(conf.WecomAgentID, 10), msg.From, msg.ID, msg.Content); err != nil {
+	tenant := wecomTenant(conf, msg.BotID)
+	actor := hash("wecom:" + tenant + ":" + msg.From.UserID)
+	var task *models.AssistantTask
+	if msg.Type == "stream" {
+		task = &models.AssistantTask{}
+		found, lookupErr := e.db().NewSession(core.NewNullContext()).Where("id = ? AND actor = ? AND channel = ?", msg.Stream.ID, actor, "wecom").Get(task)
+		if lookupErr != nil {
+			c.Status(503)
+			return
+		}
+		if !found {
+			c.Status(403)
+			return
+		}
+	} else {
+		text := msg.Text.Content
+		if msg.Type != "text" {
+			text = "[暂不支持的消息类型]"
+		}
+		task, err = e.receiveBot("wecom", tenant, msg.From.UserID, msg.ID, text)
+		if err != nil {
+			c.Status(503)
+			return
+		}
+	}
+	content, finish, err := e.wecomStream(task)
+	if err != nil {
 		c.Status(503)
 		return
 	}
-	c.String(200, "success")
+	wecomReply(c, conf, gin.H{"msgtype": "stream", "stream": gin.H{"id": task.Id, "finish": finish, "content": content}})
 }
 
-func (e *Engine) receiveBot(channel, tenant, sender, event, text string) error {
+func (e *Engine) wecomStream(receipt *models.AssistantTask) (string, bool, error) {
+	if receipt.Uid > 0 {
+		user, err := services.Users.GetUserById(core.NewNullContext(), receipt.Uid)
+		if err != nil {
+			return "", false, err
+		}
+		var binding models.AssistantBinding
+		found, err := e.db().NewSession(core.NewNullContext()).Where("id = ? AND uid = ?", receipt.Actor, receipt.Uid).Get(&binding)
+		if err != nil {
+			return "", false, err
+		}
+		if user.Disabled || user.Deleted || !found {
+			return "账号或机器人绑定已停用，请在网页核对。", true, nil
+		}
+	}
+	task := receipt
+	if receipt.FollowTaskId != "" {
+		task = &models.AssistantTask{}
+		found, err := e.db().NewSession(core.NewNullContext()).Where("id = ? AND uid = ? AND actor = ? AND channel = ?", receipt.FollowTaskId, receipt.Uid, receipt.Actor, "wecom").Get(task)
+		if err != nil {
+			return "", false, err
+		}
+		if !found {
+			return "原任务不存在，请在网页核对执行记录。", true, nil
+		}
+	}
+	if task.Status == "pending" || task.Status == "running" {
+		// ponytail: passive streams expire after six minutes. No credential-bearing response_url is stored.
+		// Finish before that limit; unusually long work remains visible in the web execution log.
+		if time.Since(time.UnixMilli(receipt.Created)) > 330*time.Second {
+			return "任务仍在处理，请在网页 AI 助手的执行记录查看最终结果，不要重复提交。", true, nil
+		}
+		return "已收到，正在处理，请稍候…", false, nil
+	}
+	content := task.Output
+	if content == "" {
+		content = "任务已结束，请在网页 AI 助手的执行记录核对结果。"
+	}
+	if len(content) > 20000 {
+		content = shortenReply(content, 19500) + "\n完整内容请在网页执行记录查看。"
+		if task.Status == "waiting" {
+			var op models.AssistantOperation
+			found, err := e.db().NewSession(core.NewNullContext()).Where("task_id = ? AND status = ?", task.Id, "waiting").Get(&op)
+			if err != nil {
+				return "", false, err
+			}
+			if found {
+				content += "\n确认 " + op.Id + "\n取消 " + op.Id
+			}
+		}
+	}
+	return content, true, nil
+}
+
+func (e *Engine) receiveBot(channel, tenant, sender, event, text string) (*models.AssistantTask, error) {
 	e.inboxMu.Lock()
 	defer e.inboxMu.Unlock()
 	actor := hash(channel + ":" + tenant + ":" + sender)
 	key := hash(channel + ":" + tenant + ":" + event)
 	var existing models.AssistantTask
 	found, err := e.db().NewSession(core.NewNullContext()).Where("event_key = ?", key).Get(&existing)
-	if err != nil || found {
-		return err
+	if err != nil {
+		return nil, err
+	}
+	if found {
+		if existing.Actor != actor {
+			return nil, errors.New("event sender mismatch")
+		}
+		return &existing, nil
 	}
 	var binding models.AssistantBinding
 	found, err = e.db().NewSession(core.NewNullContext()).ID(actor).Get(&binding)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	text = strings.TrimSpace(text)
 	fields := strings.Fields(text)
@@ -333,35 +467,47 @@ func (e *Engine) receiveBot(channel, tenant, sender, event, text string) error {
 	} else if !found {
 		output = "请先登录 ezBookkeeping，进入 AI 助手 → 机器人绑定，生成绑定码后在此私聊发送。"
 	} else if len(fields) == 2 && (fields[0] == "确认" || fields[0] == "取消" || fields[0] == "confirm" || fields[0] == "cancel") {
-		err = e.confirm(binding.Uid, actor, fields[1], fields[0] == "确认" || fields[0] == "confirm")
-		if err != nil {
-			output = err.Error()
-		} else {
-			output = "已收到，结果稍后回复。"
+		now := time.Now().UnixMilli()
+		receipt := models.AssistantTask{Id: randomID(), EventKey: key, Uid: userID, Channel: channel, Actor: actor, Session: actor, Timezone: timezone, Input: text, Output: "已收到，结果稍后回复。", Status: "complete", Created: now, Updated: now, ReplyPending: channel == "feishu", Auth: jsonString(map[string]string{"tenant": tenant, "sender": sender})}
+		err = e.db().DoTransaction(core.NewNullContext(), func(s datastore.DatabaseSession) error {
+			follow, err := confirmTask(s, userID, actor, fields[1], fields[0] == "确认" || fields[0] == "confirm")
+			if err != nil {
+				return err
+			}
+			if channel == "wecom" {
+				receipt.FollowTaskId = follow
+			}
+			_, err = s.Insert(&receipt)
+			return err
+		})
+		if err == nil {
+			e.notify()
+			return &receipt, nil
 		}
+		output = err.Error()
 	} else if strings.HasPrefix(text, "[暂不支持") {
-		output = "当前机器人支持文字对话。票据图片及文件请在 ezBookkeeping 导入页面处理。"
+		output = "当前机器人支持文字对话。票据图片及文件请先在网页 AI 助手上传，再将附件编号和处理要求发给我。"
 	}
 	now := time.Now().UnixMilli()
 	status := "pending"
 	if output == "" {
 		conf, err := e.loadConfig()
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if !conf.Enabled {
 			output = "AI 助手已停用。"
 		}
 		count, err := e.db().NewSession(core.NewNullContext()).Where("uid = ? AND created > ?", userID, now-int64(24*time.Hour/time.Millisecond)).Count(new(models.AssistantTask))
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if count >= int64(conf.DailyLimit) {
 			output = "已达到每日任务限额。"
 		}
 		active, err := e.db().NewSession(core.NewNullContext()).Where("uid = ? AND session = ? AND status IN (?, ?, ?)", userID, actor, "pending", "running", "waiting").Count(new(models.AssistantTask))
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if active > 0 {
 			output = "当前会话有任务执行中或待确认，请先完成或取消。"
@@ -373,8 +519,8 @@ func (e *Engine) receiveBot(channel, tenant, sender, event, text string) error {
 	if output != "" {
 		status = "complete"
 	}
-	// Sender routing is stored in Actor for unbound replies; the model never receives it.
-	task := models.AssistantTask{Id: randomID(), EventKey: key, Uid: userID, Channel: channel, Actor: actor, Session: actor, Timezone: timezone, Input: text, Output: output, Status: status, Created: now, Updated: now, ReplyPending: output != ""}
+	// Sender routing stays outside the model conversation.
+	task := models.AssistantTask{Id: randomID(), EventKey: key, Uid: userID, Channel: channel, Actor: actor, Session: actor, Timezone: timezone, Input: text, Output: output, Status: status, Created: now, Updated: now, ReplyPending: channel == "feishu" && output != ""}
 	task.Auth = jsonString(map[string]string{"tenant": tenant, "sender": sender})
 	if strings.HasPrefix(text, "绑定 ") || strings.HasPrefix(text, "bind ") {
 		task.Input = "[绑定账号]"
@@ -382,12 +528,12 @@ func (e *Engine) receiveBot(channel, tenant, sender, event, text string) error {
 	if _, err = e.db().NewSession(core.NewNullContext()).Insert(&task); err != nil {
 		found, _ := e.db().NewSession(core.NewNullContext()).Where("event_key = ?", key).Get(&existing)
 		if found {
-			return nil
+			return &existing, nil
 		}
-		return err
+		return nil, err
 	}
 	e.notify()
-	return nil
+	return &task, nil
 }
 
 func platformRequest(ctx context.Context, method, address string, body any, token string, result any) error {
@@ -423,7 +569,7 @@ func shortenReply(text string, limit int) string {
 
 func (e *Engine) deliverReplies(ctx context.Context) {
 	var tasks []models.AssistantTask
-	if e.db().NewSession(core.NewNullContext()).Where("channel <> ? AND reply_pending = ? AND reply_attempts < ? AND updated < ?", "web", true, 5, time.Now().Add(-5*time.Second).UnixMilli()).OrderBy("updated ASC").Limit(4).Find(&tasks) != nil {
+	if e.db().NewSession(core.NewNullContext()).Where("channel = ? AND reply_pending = ? AND reply_attempts < ? AND updated < ?", "feishu", true, 5, time.Now().Add(-5*time.Second).UnixMilli()).OrderBy("updated ASC").Limit(4).Find(&tasks) != nil {
 		return
 	}
 	conf, err := e.loadConfig()
@@ -455,7 +601,7 @@ func (e *Engine) deliverReplies(ctx context.Context) {
 			continue
 		}
 		body := task.Output
-		// WeCom text is limited to 2048 bytes; preserve UTF-8 and confirmation commands.
+		// Keep outbound Feishu replies concise while preserving confirmation commands.
 		if len(body) > 1900 {
 			body = shortenReply(body, 1500) + "\n完整内容请登录 Web 助手核对。"
 			if task.Status == "waiting" {
@@ -497,33 +643,6 @@ func (e *Engine) sendBot(ctx context.Context, c Config, channel, tenant, sender,
 		}
 		if result.Code != 0 {
 			return errors.New("飞书发送失败")
-		}
-		return nil
-	}
-	if channel == "wecom" {
-		if !c.WecomEnabled || tenant != c.WecomCorpID+":"+strconv.FormatInt(c.WecomAgentID, 10) {
-			return errors.New("企微配置已改变")
-		}
-		var token struct {
-			Code  int    `json:"errcode"`
-			Token string `json:"access_token"`
-		}
-		query := url.Values{"corpid": {c.WecomCorpID}, "corpsecret": {c.WecomSecret}}
-		if err := platformRequest(ctx, "GET", "https://qyapi.weixin.qq.com/cgi-bin/gettoken?"+query.Encode(), nil, "", &token); err != nil {
-			return err
-		}
-		if token.Code != 0 || token.Token == "" {
-			return errors.New("企微认证失败")
-		}
-		var result struct {
-			Code        int    `json:"errcode"`
-			InvalidUser string `json:"invaliduser"`
-		}
-		if err := platformRequest(ctx, "POST", "https://qyapi.weixin.qq.com/cgi-bin/message/send?access_token="+url.QueryEscape(token.Token), map[string]any{"touser": sender, "msgtype": "text", "agentid": c.WecomAgentID, "text": map[string]string{"content": text}, "enable_duplicate_check": 1, "duplicate_check_interval": 600}, "", &result); err != nil {
-			return err
-		}
-		if result.Code != 0 || result.InvalidUser != "" {
-			return errors.New("企微发送失败")
 		}
 		return nil
 	}

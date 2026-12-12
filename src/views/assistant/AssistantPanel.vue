@@ -22,10 +22,14 @@
                             <button type="button" :disabled="busy" @click="confirm(operation.id, false)">取消</button>
                         </div>
                         <details><summary>{{ operation.description || operation.name }} · {{ stateLabel(operation.status) }}</summary><pre>{{ pretty(operation.arguments) }}</pre><pre>{{ pretty(operation.result) }}</pre></details>
-                        <button v-if="operation.name === 'data_export' && operation.status === 'complete'" type="button" @click="download(operation.id)">下载 CSV</button>
+                        <button v-if="['data_export', 'data_export_tsv'].includes(operation.name) && operation.status === 'complete'" type="button" @click="download(operation.id, operation.name)">下载文件</button>
                     </template>
                 </article>
             </div>
+            <details><summary>附件（上传后可用于本页或机器人对话）</summary>
+                <label for="assistant-file">选择附件（最大 5 MiB，保留 24 小时）<input id="assistant-file" type="file" :disabled="busy" @change="upload" /></label>
+                <ul><li v-for="file in files" :key="file.id">{{ file.name }} · 附件编号：<code>{{ file.id }}</code> <button type="button" @click="useFile(file)">插入指令</button><button type="button" @click="removeFile(file.id)">删除附件</button></li></ul>
+            </details>
             <form class="composer" @submit.prevent="send">
                 <label for="assistant-input">你的指令</label><textarea id="assistant-input" v-model="input" rows="3" maxlength="6000" placeholder="请输入要查询或执行的操作" :disabled="busy" />
                 <button type="submit" :disabled="busy || !input.trim() || !status?.enabled || pending">{{ busy ? '发送中…' : '发送' }}</button>
@@ -38,13 +42,13 @@
             <div class="toolbar"><button type="button" :disabled="!status?.feishuEnabled || busy" @click="bind('feishu')">生成飞书绑定码</button><button type="button" :disabled="!status?.wecomEnabled || busy" @click="bind('wecom')">生成企微绑定码</button></div>
             <pre v-if="bindingCode" class="binding-code">{{ bindingCode }}</pre>
             <ul><li v-for="binding in status?.bindings || []" :key="binding.id">{{ binding.channel === 'feishu' ? '飞书' : '企微' }} · {{ binding.sender }} · {{ binding.timezone }} <button type="button" @click="unbind(binding.id)">解绑</button></li></ul>
-            <p>机器人暂仅接受私聊。密码、双因素认证及需上传文件的功能请在原有网页完成。</p>
+            <p>机器人暂仅接受私聊。密码、双因素认证和需密码验证的操作请在原有网页完成。文件可在“对话”上传，再把附件编号发给机器人。</p>
         </template>
 
         <template v-else-if="tab === 'records'">
             <button type="button" @click="refresh">刷新执行记录</button>
             <article v-for="entry in tasks" :key="entry.task.id" class="turn"><strong>{{ entry.task.channel }} · {{ stateLabel(entry.task.status) }}</strong><p>{{ entry.task.input }}</p><p class="assistant-message">{{ entry.task.output }}</p>
-                <div v-for="operation in entry.operations" :key="operation.id"><details><summary>{{ operation.description || operation.name }} · {{ stateLabel(operation.status) }}</summary><pre>{{ pretty(operation.arguments) }}</pre><pre>{{ pretty(operation.result) }}</pre></details><div v-if="operation.status === 'waiting'"><button type="button" :disabled="busy" @click="confirm(operation.id, true)">确认执行</button><button type="button" :disabled="busy" @click="confirm(operation.id, false)">取消</button></div><button v-if="operation.name === 'data_export' && operation.status === 'complete'" type="button" @click="download(operation.id)">下载 CSV</button></div>
+                <div v-for="operation in entry.operations" :key="operation.id"><details><summary>{{ operation.description || operation.name }} · {{ stateLabel(operation.status) }}</summary><pre>{{ pretty(operation.arguments) }}</pre><pre>{{ pretty(operation.result) }}</pre></details><div v-if="operation.status === 'waiting'"><button type="button" :disabled="busy" @click="confirm(operation.id, true)">确认执行</button><button type="button" :disabled="busy" @click="confirm(operation.id, false)">取消</button></div><button v-if="['data_export', 'data_export_tsv'].includes(operation.name) && operation.status === 'complete'" type="button" @click="download(operation.id, operation.name)">下载文件</button></div>
             </article>
         </template>
 
@@ -61,10 +65,11 @@
             <label class="check"><input type="checkbox" v-model="config.feishuEnabled" /> 启用飞书</label>
             <label>App ID<input v-model.trim="config.feishuAppId" /></label><label>App Secret<input v-model="config.feishuAppSecret" type="password" autocomplete="new-password" /></label><label>Verification Token<input v-model="config.feishuVerifyToken" type="password" autocomplete="new-password" /></label><label>Encrypt Key<input v-model="config.feishuEncryptKey" type="password" autocomplete="new-password" /></label>
             <p>事件订阅：im.message.receive_v1。应用需消息接收和发送权限。回调地址：</p><code>{{ origin }}/integrations/feishu/events</code>
-            <h2>企业微信自建应用</h2>
-            <label class="check"><input type="checkbox" v-model="config.wecomEnabled" /> 启用企业微信</label>
-            <label>Corp ID<input v-model.trim="config.wecomCorpId" /></label><label>Agent ID<input v-model.number="config.wecomAgentId" type="number" min="0" /></label><label>应用 Secret<input v-model="config.wecomSecret" type="password" autocomplete="new-password" /></label><label>Token<input v-model="config.wecomToken" type="password" autocomplete="new-password" /></label><label>EncodingAESKey<input v-model="config.wecomAesKey" type="password" autocomplete="new-password" /></label>
-            <p>在应用管理中配置接收消息服务、可见范围及可信 IP。回调地址：</p><code>{{ origin }}/integrations/wecom/events</code>
+            <h2>企业微信智能机器人（API 模式）</h2>
+            <label class="check"><input type="checkbox" v-model="config.wecomEnabled" /> 启用企微智能机器人</label>
+            <label>Token<input v-model.trim="config.wecomToken" type="password" autocomplete="new-password" /></label><label>EncodingAESKey<input v-model.trim="config.wecomAesKey" type="password" autocomplete="new-password" /></label>
+            <p>在企微创建智能机器人，选择 API 模式的 URL 回调，使用相同的 Token 和 EncodingAESKey。先在此保存并启用，再到企微验证回调地址：</p><code>{{ origin }}/integrations/wecom/events</code>
+            <p>绑定后可直接在机器人私聊发指令；处理结果和确认提示会回复到企微。收到确认提示后，发送“确认 操作编号”或“取消 操作编号”。</p>
             <div class="toolbar"><button type="submit" :disabled="busy">保存配置</button><button type="button" :disabled="busy" @click="testModel">测试已保存的模型</button></div>
             <p>密钥仅保存于后端，星号表示保持现有值；清空后保存表示删除。连接测试会产生少量模型用量，不操作账本。</p>
         </form>
@@ -76,12 +81,14 @@
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
 import services from '@/lib/services.ts';
 
+interface Attachment { id: string; name: string; expires: number }
 interface Binding { id: string; channel: string; sender: string; timezone: string }
 interface Status { enabled: boolean; admin: boolean; uid: string; bindings: Binding[]; feishuEnabled: boolean; wecomEnabled: boolean }
-interface Configuration { enabled: boolean; baseUrl: string; apiKey: string; model: string; timeout: number; maxSteps: number; dailyLimit: number; autoCreate: boolean; allowPrivateUrl: boolean; feishuEnabled: boolean; feishuAppId: string; feishuAppSecret: string; feishuVerifyToken: string; feishuEncryptKey: string; wecomEnabled: boolean; wecomCorpId: string; wecomAgentId: number; wecomSecret: string; wecomToken: string; wecomAesKey: string }
+interface Configuration { enabled: boolean; baseUrl: string; apiKey: string; model: string; timeout: number; maxSteps: number; dailyLimit: number; autoCreate: boolean; allowPrivateUrl: boolean; feishuEnabled: boolean; feishuAppId: string; feishuAppSecret: string; feishuVerifyToken: string; feishuEncryptKey: string; wecomEnabled: boolean; wecomToken: string; wecomAesKey: string }
 interface Operation { id: string; name: string; description: string; arguments: string; result: string; status: string }
 interface TaskEntry { task: { id: string; session: string; channel: string; input: string; output: string; status: string }; operations: Operation[] }
 const tab = ref('chat'); const status = ref<Status>(); const config = ref<Configuration>(); const tasks = ref<TaskEntry[]>([]);
+const files = ref<Attachment[]>([]);
 const input = ref(''); const error = ref(''); const notice = ref(''); const bindingCode = ref(''); const busy = ref(false); const loading = ref(false);
 const session = ref(crypto.randomUUID()); const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai'; const origin = window.location.origin;
 let timer: ReturnType<typeof setInterval> | undefined;
@@ -100,8 +107,12 @@ async function bind(channel: string): Promise<void> { busy.value = true; try { b
 async function unbind(id: string): Promise<void> { try { await services.assistantPost('unbind',{id}); await loadStatus(); } catch(e) { showError(e); } }
 async function save(): Promise<void> { busy.value = true; error.value = ''; try { config.value = (await services.assistantPost<Configuration>('settings',config.value)).data.result; await loadStatus(); notice.value = '配置已保存，对新请求生效。'; } catch(e) { showError(e); } finally { busy.value = false; } }
 async function testModel(): Promise<void> { busy.value = true; error.value = ''; try { notice.value = (await services.assistantPost<{message:string}>('test',{})).data.result.message; } catch(e) { showError(e); } finally { busy.value = false; } }
-async function download(id: string): Promise<void> { try { const response = await services.assistantDownload(id); const url = URL.createObjectURL(response.data); const a = document.createElement('a'); a.href = url; a.download = 'transactions.csv'; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); } catch(e) { showError(e); } }
-onMounted(async () => { try { await loadStatus(); if(status.value?.admin) config.value = (await services.assistantGet<Configuration>('settings')).data.result; await refresh(); timer = setInterval(() => { if (!document.hidden) void refresh(); }, 2500); } catch(e) { showError(e); } });
+async function download(id: string, action: string): Promise<void> { try { const response = await services.assistantDownload(id); const url = URL.createObjectURL(response.data); const a = document.createElement('a'); a.href = url; a.download = action === 'data_export_tsv' ? 'transactions.tsv' : 'transactions.csv'; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); } catch(e) { showError(e); } }
+async function loadFiles(): Promise<void> { files.value = (await services.assistantGet<Attachment[]>('attachments')).data.result || []; }
+function useFile(file: Attachment): void { input.value += `\n附件 ${file.name}，fileId=${file.id}。`; }
+async function upload(event: Event): Promise<void> { const target = event.target as HTMLInputElement; const file = target.files?.[0]; if (!file) return; busy.value = true; error.value = ''; try { const data = new FormData(); data.append('file', file); const result = (await services.assistantPost<Attachment>('attachments', data)).data.result; await loadFiles(); useFile(result); notice.value = '附件已上传，可在指令中说明如何处理；也可复制附件编号给机器人。'; } catch(e) { showError(e); } finally { target.value = ''; busy.value = false; } }
+async function removeFile(id: string): Promise<void> { try { await services.assistantPost('attachments/delete', {id}); await loadFiles(); } catch(e) { showError(e); } }
+onMounted(async () => { try { await loadStatus(); await loadFiles(); if(status.value?.admin) config.value = (await services.assistantGet<Configuration>('settings')).data.result; await refresh(); timer = setInterval(() => { if (!document.hidden) void refresh(); }, 2500); } catch(e) { showError(e); } });
 onBeforeUnmount(() => { if(timer) clearInterval(timer); });
 </script>
 

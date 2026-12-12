@@ -15,7 +15,9 @@ import (
 	"strings"
 
 	"github.com/invopop/jsonschema"
+	"github.com/mayswind/ezbookkeeping/pkg/core"
 	"github.com/mayswind/ezbookkeeping/pkg/models"
+	"github.com/mayswind/ezbookkeeping/pkg/services"
 )
 
 type action struct {
@@ -102,7 +104,7 @@ var actions = []action{
 	{"exchange_rates_update", "设置自定义汇率", "POST", "/exchange_rates/user_custom/update.json", models.UserCustomExchangeRateUpdateRequest{}, false},
 	{"exchange_rates_delete", "删除自定义汇率", "POST", "/exchange_rates/user_custom/delete.json", models.UserCustomExchangeRateDeleteRequest{}, false},
 	{"profile_get", "查询用户资料和偏好", "GET", "/users/profile/get.json", struct{}{}, false},
-	{"profile_update", "修改昵称、默认账户、语言、币种和日期数字显示偏好；不允许修改密码、邮箱或身份安全设置", "POST", "/users/profile/update.json", models.UserProfileUpdateRequest{}, false},
+	{"profile_update", "修改资料、邮箱、交易编辑范围及显示偏好；先查原资料并保留未修改字段；禁止密码参数", "POST", "/users/profile/update.json", models.UserProfileUpdateRequest{}, false},
 	{"data_statistics", "查询数据条数与空间统计", "GET", "/data/statistics.json", struct{}{}, false},
 	{"custom_icons_list", "查询已有自定义图标", "GET", "/custom_icons/list.json", struct{}{}, false},
 	{"custom_icons_move", "调整已有自定义图标顺序", "POST", "/custom_icons/move.json", models.UserCustomIconMoveRequest{}, false},
@@ -110,6 +112,28 @@ var actions = []action{
 	{"cloud_settings_get", "查询已同步的应用设置", "GET", "/users/settings/cloud/get.json", struct{}{}, false},
 	{"data_export", "导出流水 CSV；文件可在 Web 助手执行记录下载", "GET", "/data/export.csv", models.ExportTransactionDataRequest{}, false},
 	{"system_version", "查询系统版本", "GET", "/systems/version.json", struct{}{}, false},
+	{"sessions_list", "查询登录会话及访问令牌记录；tokenId仅为撤销记录ID，不是访问凭据", "GET", "/tokens/list.json", struct{}{}, false},
+	{"sessions_revoke", "撤销指定登录会话或访问令牌，先列出会话并确认对象", "POST", "/tokens/revoke.json", models.TokenRevokeRequest{}, false},
+	{"sessions_revoke_all", "退出其他所有会话并撤销其令牌，可能使网页下线", "POST", "/tokens/revoke_all.json", struct{}{}, false},
+	{"profile_remove_avatar", "移除头像", "POST", "/users/avatar/remove.json", struct{}{}, false},
+	{"external_auth_list", "查询外部登录绑定", "GET", "/users/external_auth/list.json", struct{}{}, false},
+	{"cloud_settings_update", "更新云端应用设置；默认合并，fullUpdate=true会覆盖全部设置", "POST", "/users/settings/cloud/update.json", models.UserApplicationCloudSettingsUpdateRequest{}, false},
+	{"cloud_settings_disable", "关闭云端设置同步并删除已同步设置", "POST", "/users/settings/cloud/disable.json", struct{}{}, false},
+	{"two_factor_status", "查询二次认证启用状态；不读取密钥", "GET", "/users/2fa/status.json", struct{}{}, false},
+	{"data_export_tsv", "导出流水 TSV；文件可在网页执行记录下载", "GET", "/data/export.tsv", models.ExportTransactionDataRequest{}, false},
+	{"transactions_month", "按月分页查询流水", "GET", "/transactions/list/by_month.json", models.TransactionListInMonthByPageRequest{}, false},
+	{"transactions_all", "按筛选条件查询全部流水；结果过大时改用分页查询", "GET", "/transactions/list/all.json", models.TransactionAllListRequest{}, false},
+	{"transactions_unreconciled", "查询未对账流水数量", "GET", "/transactions/unreconciled_transaction_counts.json", models.TransactionUnreconciledCountRequest{}, false},
+	{"transactions_import_process", "查询导入进度", "GET", "/transactions/import/process.json", models.TransactionImportProcessRequest{}, false},
+	{"pictures_remove_unused", "删除尚未关联流水的图片", "POST", "/transaction/pictures/remove_unused.json", models.TransactionPictureUnusedDeleteRequest{}, false},
+	{"recognize_text", "调用官方文本记账识别功能，需要服务器启用该功能", "POST", "/llm/transactions/recognize_text.json", models.TransactionTextRecognitionRequest{}, false},
+	{"generate_chart_code", "调用官方分析图表代码生成功能；只生成，不执行代码", "POST", "/llm/code/generate.json", models.CodingAssistantRequest{}, false},
+	{"profile_upload_avatar", "使用本人上传的附件更新头像", "POST", "/users/avatar/update.json", attachmentRequest{}, false},
+	{"transactions_parse_custom_file", "预览自定义导入文件；附件必须由本人在网页 AI 助手上传", "POST", "/transactions/parse_custom_file.json", importAttachmentRequest{}, false},
+	{"transactions_parse_import", "解析导入文件后检查数据，再调用结构化导入动作", "POST", "/transactions/parse_import.json", importAttachmentRequest{}, false},
+	{"pictures_upload", "上传本人附件作为流水图片，返回pictureId用于新增或修改流水", "POST", "/transaction/pictures/upload.json", attachmentRequest{}, false},
+	{"recognize_receipt", "调用官方票据识别处理本人附件，需要服务器启用图片识别", "POST", "/llm/transactions/recognize_receipt_image.json", attachmentRequest{}, false},
+	{"custom_icons_upload", "使用本人附件创建自定义图标", "POST", "/custom_icons/upload.json", attachmentRequest{}, false},
 }
 
 func findAction(name string) *action {
@@ -130,9 +154,12 @@ func (a action) schema() *jsonschema.Schema {
 	s := r.Reflect(a.Input)
 	s.Version = ""
 	if a.Name == "profile_update" {
-		for _, field := range []string{"password", "oldPassword", "email", "transactionEditScope"} {
+		for _, field := range []string{"password", "oldPassword"} {
 			s.Properties.Delete(field)
 		}
+	}
+	if a.Name == "cloud_settings_update" {
+		s.Description = "settingValue 使用字符串表示值，可用设置及类型：" + jsonString(models.ALL_ALLOWED_CLOUD_SYNC_APP_SETTING_KEY_TYPES)
 	}
 	t := reflect.TypeOf(a.Input)
 	for i := 0; i < t.NumField(); i++ {
@@ -182,6 +209,18 @@ func normalizeArguments(a *action, raw json.RawMessage, operationID string) ([]b
 
 func (e *Engine) invoke(ctx context.Context, token, timezone string, a *action, args []byte) (string, error) {
 	path := "/api/v1" + a.Path
+	contentType := "application/json"
+	if field := attachmentField(a.Name); field != "" {
+		claims, _, err := services.Tokens.ParseToken(core.NewNullContext(), token, core.NormalTokenScopeAll)
+		if err != nil {
+			return "", err
+		}
+		var errBody error
+		args, contentType, errBody = e.attachmentBody(claims.Uid, field, args)
+		if errBody != nil {
+			return "", errBody
+		}
+	}
 	if a.Method == "GET" {
 		var values map[string]json.RawMessage
 		if err := json.Unmarshal(args, &values); err != nil {
@@ -203,7 +242,7 @@ func (e *Engine) invoke(ctx context.Context, token, timezone string, a *action, 
 	}
 	req.RemoteAddr = "127.0.0.1:0"
 	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Content-Type", contentType)
 	req.Header.Set("X-Timezone-Name", timezone)
 	req.Header.Set("Accept-Language", "zh-Hans")
 	req.Header.Set("User-Agent", "ezBookkeeping AI Assistant")
@@ -212,8 +251,12 @@ func (e *Engine) invoke(ctx context.Context, token, timezone string, a *action, 
 	if recorder.Body.Len() > 4<<20 {
 		return "", errors.New("结果超过 4 MiB，请缩小查询范围")
 	}
-	if strings.Contains(recorder.Header().Get("Content-Type"), "csv") && recorder.Code == 200 {
-		encoded, _ := json.Marshal(map[string]string{"fileBase64": base64.StdEncoding.EncodeToString(recorder.Body.Bytes()), "fileName": "transactions.csv"})
+	if (a.Name == "data_export" || a.Name == "data_export_tsv") && recorder.Code == 200 && !strings.Contains(recorder.Header().Get("Content-Type"), "json") {
+		filename := "transactions.csv"
+		if a.Name == "data_export_tsv" {
+			filename = "transactions.tsv"
+		}
+		encoded, _ := json.Marshal(map[string]string{"fileBase64": base64.StdEncoding.EncodeToString(recorder.Body.Bytes()), "fileName": filename})
 		return string(encoded), nil
 	}
 	var result map[string]any

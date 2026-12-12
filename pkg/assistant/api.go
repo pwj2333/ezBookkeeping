@@ -38,7 +38,11 @@ func (e *Engine) Register(authenticated *gin.RouterGroup) {
 			c.Abort()
 			return
 		}
-		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 128<<10)
+		limit := int64(128 << 10)
+		if c.Request.Method == "POST" && c.Request.URL.Path == "/api/v1/assistant/attachments.json" {
+			limit = 6 << 20
+		}
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, limit)
 	})
 	r.GET("/status.json", e.status)
 	r.GET("/settings.json", e.getSettings)
@@ -50,6 +54,9 @@ func (e *Engine) Register(authenticated *gin.RouterGroup) {
 	r.POST("/binding.json", e.newBindingCode)
 	r.POST("/unbind.json", e.unbind)
 	r.GET("/files/:id", e.download)
+	r.GET("/attachments.json", e.listAttachments)
+	r.POST("/attachments.json", e.uploadAttachment)
+	r.POST("/attachments/delete.json", e.deleteAttachment)
 	e.router.POST("/integrations/feishu/events", e.feishu)
 	e.router.GET("/integrations/wecom/events", e.wecom)
 	e.router.POST("/integrations/wecom/events", e.wecom)
@@ -70,7 +77,7 @@ func (e *Engine) status(c *gin.Context) {
 }
 
 func maskConfig(c Config) Config {
-	for _, field := range []*string{&c.APIKey, &c.FeishuAppSecret, &c.FeishuVerifyToken, &c.FeishuEncryptKey, &c.WecomSecret, &c.WecomToken, &c.WecomAESKey} {
+	for _, field := range []*string{&c.APIKey, &c.FeishuAppSecret, &c.FeishuVerifyToken, &c.FeishuEncryptKey, &c.WecomToken, &c.WecomAESKey} {
 		if *field != "" {
 			*field = "********"
 		}
@@ -78,7 +85,7 @@ func maskConfig(c Config) Config {
 	return c
 }
 func keepSecrets(next *Config, old Config) {
-	pairs := [][2]*string{{&next.APIKey, &old.APIKey}, {&next.FeishuAppSecret, &old.FeishuAppSecret}, {&next.FeishuVerifyToken, &old.FeishuVerifyToken}, {&next.FeishuEncryptKey, &old.FeishuEncryptKey}, {&next.WecomSecret, &old.WecomSecret}, {&next.WecomToken, &old.WecomToken}, {&next.WecomAESKey, &old.WecomAESKey}}
+	pairs := [][2]*string{{&next.APIKey, &old.APIKey}, {&next.FeishuAppSecret, &old.FeishuAppSecret}, {&next.FeishuVerifyToken, &old.FeishuVerifyToken}, {&next.FeishuEncryptKey, &old.FeishuEncryptKey}, {&next.WecomToken, &old.WecomToken}, {&next.WecomAESKey, &old.WecomAESKey}}
 	for _, pair := range pairs {
 		if *pair[0] == "********" {
 			*pair[0] = *pair[1]
@@ -294,43 +301,50 @@ func (e *Engine) confirmWeb(c *gin.Context) {
 	ok(c, true)
 }
 func (e *Engine) confirm(userID int64, actor, id string, accept bool) error {
-	return e.db().DoTransaction(core.NewNullContext(), func(s datastore.DatabaseSession) error {
-		var op models.AssistantOperation
-		found, err := s.Where("id = ? AND uid = ?", id, userID).Get(&op)
-		if err != nil {
-			return err
-		}
-		if !found || op.Status != "waiting" {
-			return errors.New("确认动作不存在或已处理")
-		}
-		var task models.AssistantTask
-		found, err = s.Where("id = ? AND uid = ?", op.TaskId, userID).Get(&task)
-		if err != nil {
-			return err
-		}
-		if !found || task.Status != "waiting" || (actor != "" && subtle.ConstantTimeCompare([]byte(actor), []byte(task.Actor)) != 1) {
-			return errors.New("该确认不属于当前会话")
-		}
-		status, taskStatus, output := "cancelled", "cancelled", "操作已取消。"
-		if accept {
-			if op.Expires < time.Now().Unix() {
-				return errors.New("确认已过期，请取消并重新发起")
-			}
-			status, taskStatus, output = "approved", "pending", ""
-		}
-		count, err := s.Where("id = ? AND status = ?", id, "waiting").Cols("status").Update(&models.AssistantOperation{Status: status})
-		if err != nil {
-			return err
-		}
-		if count != 1 {
-			return errors.New("动作已被处理")
-		}
-		_, err = s.ID(task.Id).Cols("status", "output", "reply_pending").Update(&models.AssistantTask{Status: taskStatus, Output: output, ReplyPending: !accept && task.Channel != "web"})
-		if err == nil {
-			e.notify()
-		}
+	err := e.db().DoTransaction(core.NewNullContext(), func(s datastore.DatabaseSession) error {
+		_, err := confirmTask(s, userID, actor, id, accept)
 		return err
 	})
+	if err == nil {
+		e.notify()
+	}
+	return err
+}
+
+// Bot confirmation and its stream receipt commit together, including on callback retries.
+func confirmTask(s datastore.DatabaseSession, userID int64, actor, id string, accept bool) (string, error) {
+	var op models.AssistantOperation
+	found, err := s.Where("id = ? AND uid = ?", id, userID).Get(&op)
+	if err != nil {
+		return "", err
+	}
+	if !found || op.Status != "waiting" {
+		return "", errors.New("确认动作不存在或已处理")
+	}
+	var task models.AssistantTask
+	found, err = s.Where("id = ? AND uid = ?", op.TaskId, userID).Get(&task)
+	if err != nil {
+		return "", err
+	}
+	if !found || task.Status != "waiting" || (actor != "" && subtle.ConstantTimeCompare([]byte(actor), []byte(task.Actor)) != 1) {
+		return "", errors.New("该确认不属于当前会话")
+	}
+	status, taskStatus, output := "cancelled", "cancelled", "操作已取消。"
+	if accept {
+		if op.Expires < time.Now().Unix() {
+			return "", errors.New("确认已过期，请取消并重新发起")
+		}
+		status, taskStatus, output = "approved", "pending", ""
+	}
+	count, err := s.Where("id = ? AND status = ?", id, "waiting").Cols("status").Update(&models.AssistantOperation{Status: status})
+	if err != nil {
+		return "", err
+	}
+	if count != 1 {
+		return "", errors.New("动作已被处理")
+	}
+	_, err = s.ID(task.Id).Cols("status", "output", "reply_pending", "updated").Update(&models.AssistantTask{Status: taskStatus, Output: output, ReplyPending: !accept && task.Channel == "feishu", Updated: time.Now().UnixMilli()})
+	return task.Id, err
 }
 
 func (e *Engine) newBindingCode(c *gin.Context) {
@@ -378,6 +392,7 @@ func (e *Engine) download(c *gin.Context) {
 	}
 	var data struct {
 		FileBase64 string `json:"fileBase64"`
+		FileName   string `json:"fileName"`
 	}
 	if json.Unmarshal([]byte(op.Result), &data) != nil || data.FileBase64 == "" {
 		fail(c, 404, "该操作没有导出文件")
@@ -388,6 +403,10 @@ func (e *Engine) download(c *gin.Context) {
 		fail(c, 500, "文件损坏")
 		return
 	}
-	c.Header("Content-Disposition", `attachment; filename="transactions.csv"`)
-	c.Data(200, "text/csv; charset=utf-8", file)
+	filename, contentType := "transactions.csv", "text/csv; charset=utf-8"
+	if data.FileName == "transactions.tsv" {
+		filename, contentType = "transactions.tsv", "text/tab-separated-values; charset=utf-8"
+	}
+	c.Header("Content-Disposition", `attachment; filename="`+filename+`"`)
+	c.Data(200, contentType, file)
 }

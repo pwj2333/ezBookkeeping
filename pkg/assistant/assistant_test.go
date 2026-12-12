@@ -10,15 +10,19 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"io"
+	"mime/multipart"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"github.com/gin-gonic/gin/binding"
@@ -125,14 +129,44 @@ func TestActionCatalogueAndValidation(t *testing.T) {
 	routes, err := os.ReadFile("../../cmd/webserver.go")
 	require.NoError(t, err)
 	seen := map[string]bool{}
+	covered := map[string]bool{}
 	for _, a := range actions {
 		require.False(t, seen[a.Name], a.Name)
 		seen[a.Name] = true
+		covered[a.Method+" "+a.Path] = true
 		require.Contains(t, string(routes), `apiV1Route.`+a.Method+`("`+a.Path+`"`, a.Name)
 		require.NotNil(t, a.schema())
 		_, err = normalizeArguments(&a, []byte(`{"uid":"2"}`), "test")
 		require.Error(t, err, a.Name)
 	}
+	// Every official authenticated API must be callable or have an explicit authentication exception.
+	excluded := map[string]string{
+		"POST /tokens/generate/api.json":                "requires password",
+		"POST /tokens/generate/mcp.json":                "requires password",
+		"POST /tokens/refresh.json":                     "client credential lifecycle, handled outside the model",
+		"POST /users/verify_email/resend.json":          "requires password",
+		"POST /users/external_auth/unlink.json":         "requires password",
+		"POST /users/external_auth/oauth2/link.json":    "interactive provider login",
+		"POST /users/2fa/enable/request.json":           "returns authenticator secret",
+		"POST /users/2fa/enable/confirm.json":           "requires authenticator secret and passcode",
+		"POST /users/2fa/disable.json":                  "requires password",
+		"POST /users/2fa/recovery/regenerate.json":      "requires password and returns recovery secrets",
+		"POST /data/clear/all.json":                     "requires password",
+		"POST /data/clear/transactions.json":            "requires password",
+		"POST /data/clear/transactions/by_account.json": "requires password",
+		"POST /transactions/batch_delete.json":          "requires password",
+	}
+	for _, match := range regexp.MustCompile(`apiV1Route\.(GET|POST)\("([^"]+)"`).FindAllStringSubmatch(string(routes), -1) {
+		endpoint := match[1] + " " + match[2]
+		if !covered[endpoint] {
+			require.NotEmpty(t, excluded[endpoint], "Missing AI action: %s", endpoint)
+		}
+		if excluded[endpoint] != "" {
+			require.False(t, covered[endpoint], "Authentication-only endpoint exposed: %s", endpoint)
+			delete(excluded, endpoint)
+		}
+	}
+	require.Empty(t, excluded, "Stale authentication exception")
 	_, err = normalizeArguments(findAction("profile_update"), []byte(`{"password":"secret"}`), "test")
 	require.Error(t, err)
 	_, err = normalizeArguments(findAction("transactions_create"), []byte(`{"sourceAccountId":123}`), "test")
@@ -141,6 +175,12 @@ func TestActionCatalogueAndValidation(t *testing.T) {
 	property, ok := s.Properties.Get("sourceAccountId")
 	require.True(t, ok)
 	require.Equal(t, "string", property.Type)
+	for _, a := range actions {
+		for _, key := range []string{"password", "oldPassword", "passcode", "secret"} {
+			_, present := a.schema().Properties.Get(key)
+			require.False(t, present, a.Name+":"+key)
+		}
+	}
 }
 
 func TestEncryptedConfigAndAdminBoundary(t *testing.T) {
@@ -276,10 +316,8 @@ func TestBotCryptographyAndReplayBoundaries(t *testing.T) {
 	conf.WecomEnabled = true
 	conf.WecomAESKey = key
 	conf.WecomToken = "token"
-	conf.WecomCorpID = "corp"
-	conf.WecomAgentID = 1
 	setConfig(t, e, conf)
-	challenge := encryptedWecom(t, []byte("challenge"), key, "corp")
+	challenge := encryptedWecom(t, []byte("challenge"), key, "")
 	timestamp := strconv.FormatInt(time.Now().Unix(), 10)
 	signature := wecomSignature("token", timestamp, "nonce", challenge)
 	path := "/integrations/wecom/events?timestamp=" + timestamp + "&nonce=nonce&echostr=" + urlQuery(challenge) + "&msg_signature=" + signature
@@ -320,10 +358,10 @@ func TestBotCryptographyAndReplayBoundaries(t *testing.T) {
 	count, err := e.db().NewSession(core.NewNullContext()).Count(new(models.AssistantTask))
 	require.NoError(t, err)
 	require.EqualValues(t, 1, count)
-	messageXML := `<xml><ToUserName>corp</ToUserName><FromUserName>sender</FromUserName><MsgType>text</MsgType><Content>hello</Content><MsgId>message-2</MsgId><AgentID>1</AgentID></xml>`
-	encrypted = encryptedWecom(t, []byte(messageXML), key, "corp")
+	messageJSON := `{"msgid":"message-2","aibotid":"bot","chattype":"single","from":{"userid":"sender"},"msgtype":"text","text":{"content":"hello"}}`
+	encrypted = encryptedWecom(t, []byte(messageJSON), key, "")
 	path = "/integrations/wecom/events?timestamp=" + timestamp + "&nonce=nonce&msg_signature=" + wecomSignature("token", timestamp, "nonce", encrypted)
-	body = "<xml><Encrypt>" + encrypted + "</Encrypt></xml>"
+	body = jsonString(map[string]string{"encrypt": encrypted})
 	for i := 0; i < 2; i++ {
 		w = request(e, "", "POST", path, body)
 		require.Equal(t, 200, w.Code)
@@ -346,15 +384,18 @@ func TestBotBindingAndDuplicateEvents(t *testing.T) {
 	code := models.AssistantLinkCode{Hash: hash("binding-secret"), Uid: 1, Channel: "feishu", Timezone: "Asia/Shanghai", Expires: time.Now().Add(time.Minute).Unix()}
 	_, err := db.Insert(&code)
 	require.NoError(t, err)
-	require.NoError(t, e.receiveBot("feishu", "tenant:app", "sender", "event1", "绑定 binding-secret"))
-	require.NoError(t, e.receiveBot("feishu", "tenant:app", "sender", "event1", "绑定 binding-secret"))
+	_, err = e.receiveBot("feishu", "tenant:app", "sender", "event1", "绑定 binding-secret")
+	require.NoError(t, err)
+	_, err = e.receiveBot("feishu", "tenant:app", "sender", "event1", "绑定 binding-secret")
+	require.NoError(t, err)
 	count, err := db.Count(new(models.AssistantBinding))
 	require.NoError(t, err)
 	require.EqualValues(t, 1, count)
 	count, err = db.Count(new(models.AssistantTask))
 	require.NoError(t, err)
 	require.EqualValues(t, 1, count)
-	require.NoError(t, e.receiveBot("feishu", "other:app", "sender", "event2", "查询余额"))
+	_, err = e.receiveBot("feishu", "other:app", "sender", "event2", "查询余额")
+	require.NoError(t, err)
 	var tasks []models.AssistantTask
 	require.NoError(t, db.OrderBy("created ASC").Find(&tasks))
 	require.Len(t, tasks, 2)
@@ -461,4 +502,269 @@ func TestConfirmationExpiresAndChangedTargetDoesNotExecute(t *testing.T) {
 	require.NoError(t, err)
 	_, _, err = e.validateActor(&task)
 	require.ErrorContains(t, err, "停用")
+}
+
+func smartBotRequest(t *testing.T, e *Engine, conf Config, event any) *httptest.ResponseRecorder {
+	t.Helper()
+	encrypted := encryptedWecom(t, []byte(jsonString(event)), conf.WecomAESKey, "")
+	timestamp := strconv.FormatInt(time.Now().Unix(), 10)
+	path := "/integrations/wecom/events?timestamp=" + timestamp + "&nonce=nonce&msg_signature=" + wecomSignature(conf.WecomToken, timestamp, "nonce", encrypted)
+	return request(e, "", "POST", path, jsonString(map[string]string{"encrypt": encrypted}))
+}
+
+func smartBotStream(t *testing.T, response *httptest.ResponseRecorder, conf Config) (string, bool, string) {
+	t.Helper()
+	require.Equal(t, 200, response.Code, response.Body.String())
+	var envelope struct {
+		Encrypt   string `json:"encrypt"`
+		Signature string `json:"msgsignature"`
+		Timestamp int64  `json:"timestamp"`
+		Nonce     string `json:"nonce"`
+	}
+	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &envelope))
+	require.Equal(t, "nonce", envelope.Nonce)
+	require.Equal(t, wecomSignature(conf.WecomToken, strconv.FormatInt(envelope.Timestamp, 10), envelope.Nonce, envelope.Encrypt), envelope.Signature)
+	plain, err := decryptWecom(envelope.Encrypt, conf.WecomAESKey, "")
+	require.NoError(t, err)
+	var reply struct {
+		Type   string `json:"msgtype"`
+		Stream struct {
+			ID      string `json:"id"`
+			Finish  bool   `json:"finish"`
+			Content string `json:"content"`
+		} `json:"stream"`
+	}
+	require.NoError(t, json.Unmarshal(plain, &reply))
+	require.Equal(t, "stream", reply.Type)
+	require.NotEmpty(t, reply.Stream.ID)
+	require.LessOrEqual(t, len(reply.Stream.Content), 20480)
+	require.True(t, utf8.ValidString(reply.Stream.Content))
+	return reply.Stream.ID, reply.Stream.Finish, reply.Stream.Content
+}
+
+func TestWecomSmartBotConversation(t *testing.T) {
+	e, db, _ := setup(t)
+	conf := defaults()
+	conf.Enabled, conf.WecomEnabled, conf.AllowPrivateURL = true, true, true
+	conf.WecomToken = "smart-bot-token"
+	conf.WecomAESKey = strings.TrimRight(base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{9}, 32)), "=")
+	conf.Model = "test"
+	modelCalls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		modelCalls++
+		answer := message{Role: "assistant", Content: "已记录午饭支出 35 元。"}
+		if modelCalls == 1 {
+			call := toolCall{ID: "record-lunch", Type: "function"}
+			call.Function.Name = "execute_action"
+			call.Function.Arguments = fmt.Sprintf(`{"name":"transactions_create","arguments":{"type":3,"categoryId":"21","sourceAccountId":"10","sourceAmount":3500,"time":%d,"utcOffset":480,"comment":"Lunch"}}`, time.Now().Unix()/60*60)
+			answer.Content, answer.ToolCalls = "", []toolCall{call}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": answer}}})
+	}))
+	defer server.Close()
+	conf.BaseURL = server.URL
+	require.NoError(t, validateConfig(conf))
+	setConfig(t, e, conf)
+	v := binding.Validator.Engine().(*validator.Validate)
+	require.NoError(t, v.RegisterValidation("validTransactionAmount", validators.ValidTransactionAmount))
+	_, err := db.Insert(&models.Account{AccountId: 10, Uid: 1, Name: "Cash", Currency: "CNY", Type: models.ACCOUNT_TYPE_SINGLE_ACCOUNT}, &models.TransactionCategory{CategoryId: 20, Uid: 1, Name: "Food", Type: models.CATEGORY_TYPE_EXPENSE}, &models.TransactionCategory{CategoryId: 21, Uid: 1, Name: "Lunch", Type: models.CATEGORY_TYPE_EXPENSE, ParentCategoryId: 20})
+	require.NoError(t, err)
+	e.router.POST("/api/v1/transactions/add.json", func(c *gin.Context) {
+		wc := core.WrapWebContext(c, nil)
+		middlewares.TokenAuthorizationByHeader(e.config)(wc)
+		if c.IsAborted() {
+			return
+		}
+		result, apiErr := api.Transactions.TransactionCreateHandler(wc)
+		if apiErr != nil {
+			utils.PrintJsonErrorResult(wc, apiErr)
+		} else {
+			utils.PrintJsonSuccessResult(wc, result)
+		}
+	})
+	event := func(id, kind, value string) gin.H {
+		return gin.H{"msgid": id, "aibotid": "bot", "chattype": "single", "from": gin.H{"userid": "sender"}, "msgtype": kind, "text": gin.H{"content": value}, "stream": gin.H{"id": value}}
+	}
+	_, finish, content := smartBotStream(t, smartBotRequest(t, e, conf, event("unbound", "text", "查询余额")), conf)
+	require.True(t, finish)
+	require.Contains(t, content, "请先登录")
+	_, err = db.Insert(&models.AssistantLinkCode{Hash: hash("binding-secret"), Uid: 1, Channel: "wecom", Timezone: "Asia/Shanghai", Expires: time.Now().Add(time.Minute).Unix()})
+	require.NoError(t, err)
+	bound, finish, content := smartBotStream(t, smartBotRequest(t, e, conf, event("bind", "text", "绑定 binding-secret")), conf)
+	require.True(t, finish)
+	require.Contains(t, content, "绑定成功")
+	again, _, _ := smartBotStream(t, smartBotRequest(t, e, conf, event("bind", "text", "绑定 binding-secret")), conf)
+	require.Equal(t, bound, again)
+	stream, finish, _ := smartBotStream(t, smartBotRequest(t, e, conf, event("lunch", "text", "记午饭35元")), conf)
+	require.False(t, finish)
+	e.tick(context.Background())
+	_, finish, content = smartBotStream(t, smartBotRequest(t, e, conf, event("poll", "stream", stream)), conf)
+	require.True(t, finish)
+	require.Contains(t, content, "待确认")
+	count, err := db.Count(new(models.Transaction))
+	require.NoError(t, err)
+	require.Zero(t, count)
+	var op models.AssistantOperation
+	found, err := db.Where("task_id = ?", stream).Get(&op)
+	require.NoError(t, err)
+	require.True(t, found)
+	confirmation, finish, _ := smartBotStream(t, smartBotRequest(t, e, conf, event("confirm", "text", "确认 "+op.Id)), conf)
+	require.False(t, finish, "confirmation must follow the original task instead of ending on acknowledgement")
+	again, _, _ = smartBotStream(t, smartBotRequest(t, e, conf, event("confirm", "text", "确认 "+op.Id)), conf)
+	require.Equal(t, confirmation, again)
+	e.tick(context.Background())
+	_, finish, content = smartBotStream(t, smartBotRequest(t, e, conf, event("poll-confirm", "stream", confirmation)), conf)
+	require.True(t, finish)
+	require.Contains(t, content, "已记录午饭支出 35 元")
+	for i := 0; i < 2; i++ {
+		smartBotStream(t, smartBotRequest(t, e, conf, event("lunch", "text", "记午饭35元")), conf)
+		smartBotStream(t, smartBotRequest(t, e, conf, event("confirm", "text", "确认 "+op.Id)), conf)
+		e.tick(context.Background())
+	}
+	count, err = db.Count(new(models.Transaction))
+	require.NoError(t, err)
+	require.EqualValues(t, 1, count)
+	var account models.Account
+	_, err = db.ID(10).Get(&account)
+	require.NoError(t, err)
+	require.EqualValues(t, -3500, account.Balance)
+	require.Equal(t, 2, modelCalls)
+
+	for _, field := range []string{"from", "aibotid"} {
+		forged := event("forged", "stream", confirmation)
+		if field == "from" {
+			forged[field] = gin.H{"userid": "other"}
+		} else {
+			forged[field] = "other-bot"
+		}
+		require.Equal(t, 403, smartBotRequest(t, e, conf, forged).Code)
+	}
+	group := event("group", "text", "记午饭35元")
+	group["chattype"] = "group"
+	response := smartBotRequest(t, e, conf, group)
+	require.Equal(t, 200, response.Code)
+	require.Empty(t, response.Body.String())
+	_, err = db.ID(stream).Cols("output").Update(&models.AssistantTask{Output: strings.Repeat("你好", 5000)})
+	require.NoError(t, err)
+	smartBotStream(t, smartBotRequest(t, e, conf, event("large", "stream", stream)), conf)
+	_, err = db.Where("channel = ?", "wecom").Delete(new(models.AssistantBinding))
+	require.NoError(t, err)
+	_, finish, content = smartBotStream(t, smartBotRequest(t, e, conf, event("unbound-poll", "stream", confirmation)), conf)
+	require.True(t, finish)
+	require.Contains(t, content, "停用")
+}
+
+func TestWecomSmartBotConfigurationAndExpiry(t *testing.T) {
+	e, db, token := setup(t)
+	conf := defaults()
+	conf.WecomEnabled, conf.WecomToken = true, "token"
+	require.Error(t, validateConfig(conf))
+	conf.WecomAESKey = strings.TrimRight(base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{9}, 32)), "=")
+	require.NoError(t, validateConfig(conf))
+	masked := maskConfig(conf)
+	require.Equal(t, "********", masked.WecomAESKey)
+	keepSecrets(&masked, conf)
+	require.Equal(t, conf, masked)
+	sealed, err := e.seal(`{"wecomEnabled":true,"wecomCorpId":"legacy"}`)
+	require.NoError(t, err)
+	_, err = db.Insert(&models.AssistantSettings{Id: 1, Encrypted: sealed})
+	require.NoError(t, err)
+	legacy, err := e.loadConfig()
+	require.NoError(t, err)
+	require.False(t, legacy.WecomEnabled)
+	setConfig(t, e, conf)
+	task, err := e.receiveBot("wecom", wecomTenant(conf, "bot"), "sender", "expiry", "hello")
+	require.NoError(t, err)
+	_, err = db.ID(task.Id).Cols("status", "created", "updated").Update(&models.AssistantTask{Status: "pending", Created: time.Now().Add(-6 * time.Minute).UnixMilli(), Updated: time.Now().Add(-6 * time.Minute).UnixMilli()})
+	require.NoError(t, err)
+	task.Status, task.Created = "running", time.Now().Add(-6*time.Minute).UnixMilli()
+	content, finish, err := e.wecomStream(task)
+	require.NoError(t, err)
+	require.True(t, finish)
+	require.Contains(t, content, "不要重复提交")
+	e.tick(context.Background())
+	var expired models.AssistantTask
+	_, err = db.ID(task.Id).Get(&expired)
+	require.NoError(t, err)
+	require.Equal(t, "failed", expired.Status)
+	require.Contains(t, expired.Output, "排队超时")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err = e.execute(ctx, task, token, &models.AssistantOperation{})
+	require.ErrorContains(t, err, "超时")
+}
+
+func TestAssistantAttachmentsAndTSV(t *testing.T) {
+	e, db, token := setup(t)
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	part, err := writer.CreateFormFile("file", "sample.csv")
+	require.NoError(t, err)
+	_, err = part.Write([]byte("date,amount\n2026-12-13,35\n"))
+	require.NoError(t, err)
+	require.NoError(t, writer.Close())
+	r := httptest.NewRequest("POST", "/api/v1/assistant/attachments.json", &body)
+	r.Header.Set("Content-Type", writer.FormDataContentType())
+	r.Header.Set("Authorization", "Bearer "+token)
+	w := httptest.NewRecorder()
+	e.router.ServeHTTP(w, r)
+	require.Equal(t, 200, w.Code, w.Body.String())
+	var response struct {
+		Result models.AssistantAttachment `json:"result"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
+	require.NotEmpty(t, response.Result.Id)
+	require.NotContains(t, w.Body.String(), "encrypted")
+	list := request(e, token, "GET", "/api/v1/assistant/attachments.json", "")
+	require.Equal(t, 200, list.Code, list.Body.String())
+	require.Contains(t, list.Body.String(), "sample.csv")
+	require.NotContains(t, list.Body.String(), "encrypted")
+	var stored models.AssistantAttachment
+	_, err = db.ID(response.Result.Id).Get(&stored)
+	require.NoError(t, err)
+	require.NotContains(t, stored.Encrypted, "2026-12-13")
+	arguments := jsonString(map[string]string{"fileId": stored.Id, "fileType": "csv"})
+	_, _, err = e.attachmentBody(2, "file", []byte(arguments))
+	require.Error(t, err)
+	e.router.POST("/api/v1/transactions/parse_custom_file.json", func(c *gin.Context) {
+		file, err := c.FormFile("file")
+		require.NoError(t, err)
+		reader, err := file.Open()
+		require.NoError(t, err)
+		defer reader.Close()
+		data, err := io.ReadAll(reader)
+		require.NoError(t, err)
+		require.Equal(t, "date,amount\n2026-12-13,35\n", string(data))
+		require.Equal(t, "csv", c.PostForm("fileType"))
+		c.JSON(200, gin.H{"success": true, "result": "parsed"})
+	})
+	result, err := e.invoke(context.Background(), token, "Asia/Shanghai", findAction("transactions_parse_custom_file"), []byte(arguments))
+	require.NoError(t, err)
+	require.Contains(t, result, "parsed")
+	_, err = normalizeArguments(findAction("pictures_upload"), []byte(`{"fileId":"x","url":"https://example.test"}`), "op")
+	require.Error(t, err)
+	_, err = db.ID(stored.Id).Cols("expires").Update(&models.AssistantAttachment{Expires: time.Now().Add(-time.Hour).Unix()})
+	require.NoError(t, err)
+	_, _, err = e.attachmentBody(1, "file", []byte(arguments))
+	require.Error(t, err)
+	require.Equal(t, 200, request(e, token, "POST", "/api/v1/assistant/attachments/delete.json", jsonString(map[string]string{"id": stored.Id})).Code)
+	count, err := db.Count(new(models.AssistantAttachment))
+	require.NoError(t, err)
+	require.Zero(t, count)
+
+	e.router.GET("/api/v1/data/export.tsv", func(c *gin.Context) { c.Data(200, "text/tab-separated-values", []byte("date\tamount\n")) })
+	result, err = e.invoke(context.Background(), token, "Asia/Shanghai", findAction("data_export_tsv"), []byte(`{}`))
+	require.NoError(t, err)
+	op := models.AssistantOperation{Id: "export", Uid: 1, Name: "data_export_tsv", Status: "complete", Result: result}
+	_, err = db.Insert(&op)
+	require.NoError(t, err)
+	download := request(e, token, "GET", "/api/v1/assistant/files/export", "")
+	require.Equal(t, 200, download.Code)
+	require.Equal(t, "date\tamount\n", download.Body.String())
+	require.Contains(t, download.Header().Get("Content-Disposition"), "transactions.tsv")
+
+	safe := safeToolResult(`{"tokenId":"record-id","tokenType":1,"token":"credential","newToken":"credential","secret":"secret","password":"secret","recoveryCodes":["secret"],"url":"secret"}`)
+	require.Contains(t, safe, "record-id")
+	require.NotContains(t, safe, "credential")
+	require.NotContains(t, safe, "secret")
 }

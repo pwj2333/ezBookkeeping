@@ -6,6 +6,15 @@ type AssistantSettings struct {
 	Encrypted string `xorm:"TEXT NOT NULL"`
 }
 
+// AssistantAttachment holds a bounded temporary upload; models see its reference only.
+type AssistantAttachment struct {
+	Id        string `xorm:"PK VARCHAR(64)" json:"id"`
+	Uid       int64  `xorm:"INDEX" json:"-"`
+	Name      string `xorm:"VARCHAR(255)" json:"name"`
+	Encrypted string `xorm:"MEDIUMTEXT" json:"-"`
+	Expires   int64  `xorm:"INDEX" json:"expires"`
+}
+
 type AssistantBinding struct {
 	Id       string `xorm:"PK VARCHAR(64)" json:"id"`
 	Uid      int64  `xorm:"INDEX NOT NULL" json:"-"`
@@ -39,6 +48,7 @@ type AssistantTask struct {
 	Status        string `xorm:"INDEX VARCHAR(16)" json:"status"`
 	Messages      string `xorm:"TEXT" json:"-"`
 	Auth          string `xorm:"TEXT" json:"-"`
+	FollowTaskId  string `xorm:"VARCHAR(64)" json:"-"`
 	Created       int64  `xorm:"INDEX" json:"created"`
 	Updated       int64  `json:"updated"`
 	ReplyPending  bool   `xorm:"INDEX" json:"-"`
