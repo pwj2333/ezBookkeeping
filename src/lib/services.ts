@@ -318,6 +318,9 @@ axios.interceptors.response.use(response => {
 });
 
 export default {
+	assistantGet: <T>(path: string): ApiResponsePromise<T> => axios.get<ApiResponse<T>>(`assistant/${path}.json`),
+	assistantPost: <T>(path: string, data: unknown): ApiResponsePromise<T> => axios.post<ApiResponse<T>>(`assistant/${path}.json`, data, { timeout: 180000 }),
+	assistantDownload: (id: string): Promise<AxiosResponse<Blob>> => axios.get<Blob>(`assistant/files/${encodeURIComponent(id)}`, { responseType: 'blob' }),
     setLocale: (locale: string) => {
         axios.defaults.headers.common['Accept-Language'] = locale;
     },

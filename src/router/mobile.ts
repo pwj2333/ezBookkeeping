@@ -51,6 +51,7 @@ import TagGroupListPage from '@/views/mobile/tags/GroupListPage.vue';
 
 import TemplateListPage from '@/views/mobile/templates/ListPage.vue';
 import ScheduledTransactionListPage from '@/views/mobile/schedules/ListPage.vue';
+import AssistantPage from '@/views/mobile/AssistantPage.vue';
 
 function asyncResolve(component: unknown): (ctx: Router.RouteCallbackCtx) => void {
     return function({ resolve }: { resolve: ({ component }: { component: unknown }) => void }): void {
@@ -127,6 +128,7 @@ function checkNotLogin({ router, resolve, reject }: { router: Router.Router, res
 }
 
 const routes: Router.RouteParameters[] = [
+    { path: '/assistant', async: asyncResolve(AssistantPage), beforeEnter: [checkLogin] },
     {
         path: '/',
         async: asyncResolve(HomePage),

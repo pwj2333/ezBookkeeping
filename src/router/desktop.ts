@@ -46,6 +46,7 @@ import BrowserCacheSettingPage from '@/views/desktop/settings/BrowserCacheSettin
 import DeveloperToolsPage from '@/views/desktop/settings/DeveloperToolsPage.vue';
 
 import ExchangeRatesListPage from '@/views/desktop/exchangerates/ListPage.vue';
+import AssistantPanel from '@/views/assistant/AssistantPanel.vue';
 
 function checkLogin(): NavigationGuardReturn {
     if (!isUserLogined()) {
@@ -248,6 +249,11 @@ const router = createRouter({
                 {
                     path: '/settings/developer_tools',
                     component: DeveloperToolsPage,
+                    beforeEnter: checkLogin
+                },
+                {
+                    path: '/settings/assistant',
+                    component: AssistantPanel,
                     beforeEnter: checkLogin
                 },
                 {

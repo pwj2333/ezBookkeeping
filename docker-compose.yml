@@ -1,0 +1,32 @@
+services:
+  ezbookkeeping:
+    build:
+      context: .
+      args:
+        BUILD_PIPELINE: "1"
+        CHECK_3RD_API: "0"
+    image: ezbookkeeping-assistant:local
+    restart: unless-stopped
+    ports:
+      - "${EBK_BIND_ADDRESS:-127.0.0.1}:${EBK_HTTP_PORT:-8100}:8080"
+    environment:
+      EBK_SECURITY_SECRET_KEY: ${EBK_SECURITY_SECRET_KEY:?set a unique random secret in .env}
+      EBK_ASSISTANT_ADMIN_UIDS: ${EBK_ASSISTANT_ADMIN_UIDS:-}
+      EBK_SERVER_ROOT_URL: ${EBK_SERVER_ROOT_URL:-http://localhost:8100/}
+      EBK_USER_ENABLE_REGISTER: ${EBK_USER_ENABLE_REGISTER:-true}
+      EBK_DATA_ENABLE_IMPORT: "true"
+      EBK_DATA_ENABLE_EXPORT: "true"
+    volumes:
+      - fresh-data:/ezbookkeeping/data
+      - fresh-storage:/ezbookkeeping/storage
+      - fresh-log:/ezbookkeeping/log
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz.json"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+volumes:
+  fresh-data:
+  fresh-storage:
+  fresh-log:

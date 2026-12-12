@@ -99,6 +99,13 @@ func (s *TokenService) CreateToken(c *core.WebContext, user *models.User) (strin
 	return token, claims, tokenRecord, err
 }
 
+// CreateAssistantToken creates a short-lived token for an already authorized assistant binding.
+// The assistant still dispatches only registered actions through the normal API middleware.
+func (s *TokenService) CreateAssistantToken(c core.Context, user *models.User) (string, *core.UserTokenClaims, error) {
+	token, claims, _, err := s.createToken(c, user, core.USER_TOKEN_TYPE_NORMAL, "ezBookkeeping AI Assistant", "", 5*time.Minute)
+	return token, claims, err
+}
+
 // CreateRequire2FAToken generates a new token requiring user to verify 2fa passcode and saves to database
 func (s *TokenService) CreateRequire2FAToken(c *core.WebContext, user *models.User) (string, *core.UserTokenClaims, core.TokenRecord, error) {
 	token, claims, tokenRecord, err := s.createToken(c, user, core.USER_TOKEN_TYPE_REQUIRE_2FA, s.getUserAgent(c), "", s.CurrentConfig().TemporaryTokenExpiredTimeDuration)

@@ -1,0 +1,12 @@
+node_modules
+dist
+.codex
+.codex-*
+.env
+data
+storage
+log
+*.exe
+*.zip
+*.tar.gz
+.superpowers

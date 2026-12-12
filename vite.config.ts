@@ -240,6 +240,8 @@ export default defineConfig(() => {
                 'safari16.4'
             ],
             minify: 'terser',
+            // ponytail: cap memory used by parallel minifiers; raise this on larger build hosts if needed.
+            terserOptions: { maxWorkers: 2 },
             outDir: BUILD_DIR,
             sourcemap: false,
             assetsInlineLimit: 0,

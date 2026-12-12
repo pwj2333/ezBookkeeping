@@ -1,6 +1,7 @@
 <template>
     <main-page-layout>
         <template #nav-items>
+            <li class="nav-link"><router-link to="/settings/assistant"><span class="nav-item-title">AI 助手与机器人</span></router-link></li>
             <li class="nav-section-title">
                 <div class="title-wrapper">
                     <span class="title-text">{{ tt('User Settings') }}</span>

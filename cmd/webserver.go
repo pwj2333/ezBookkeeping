@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"github.com/urfave/cli/v3"
 
 	"github.com/mayswind/ezbookkeeping/pkg/api"
+	"github.com/mayswind/ezbookkeeping/pkg/assistant"
 	"github.com/mayswind/ezbookkeeping/pkg/auth/oauth2"
 	"github.com/mayswind/ezbookkeeping/pkg/core"
 	"github.com/mayswind/ezbookkeeping/pkg/cron"
@@ -272,6 +274,10 @@ func startWebServer(c *core.CliContext) error {
 	}
 
 	apiRoute := router.Group("/api")
+	assistantEngine, assistantErr := assistant.New(config, router)
+	if assistantErr != nil {
+		return assistantErr
+	}
 
 	apiRoute.Use(bindMiddleware(middlewares.RequestId(config), config))
 	apiRoute.Use(bindMiddleware(middlewares.RequestLog, config))
@@ -326,6 +332,7 @@ func startWebServer(c *core.CliContext) error {
 		apiV1Route := apiRoute.Group("/v1")
 		apiV1Route.Use(bindMiddleware(middlewares.TokenAuthorizationByHeader(config), config))
 		apiV1Route.Use(bindMiddleware(middlewares.APITokenIpLimit(config), config))
+		assistantEngine.Register(apiV1Route)
 		{
 			// Tokens
 			apiV1Route.GET("/tokens/list.json", bindApi(api.Tokens.TokenListHandler, config))
@@ -522,6 +529,9 @@ func startWebServer(c *core.CliContext) error {
 	}
 
 	listenAddr := fmt.Sprintf("%s:%d", config.HttpAddr, config.HttpPort)
+	if assistantErr = assistantEngine.Start(context.Background()); assistantErr != nil {
+		return assistantErr
+	}
 
 	if config.Protocol == settings.SCHEME_SOCKET {
 		log.BootInfof(c, "[webserver.startWebServer] will run at socks:%s", config.UnixSocketPath)
