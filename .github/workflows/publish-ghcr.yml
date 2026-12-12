@@ -39,6 +39,8 @@ jobs:
             ghcr.io/pwj2333/ezbookkeeping:latest
             ghcr.io/pwj2333/ezbookkeeping:sha-${{ github.sha }}
           platforms: linux/amd64
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
           build-args: |
             BUILD_PIPELINE=1
             CHECK_3RD_API=0
@@ -51,7 +53,7 @@ jobs:
           set -eu
           docker run -d --name ezbookkeeping-check -p 127.0.0.1:8080:8080 ghcr.io/pwj2333/ezbookkeeping:sha-${{ github.sha }}
           trap 'docker logs ezbookkeeping-check; docker rm -f ezbookkeeping-check' EXIT
-          curl --retry 20 --retry-connrefused --retry-delay 1 --fail http://127.0.0.1:8080/healthz.json
+          curl --retry 20 --retry-all-errors --retry-delay 1 --max-time 5 --fail http://127.0.0.1:8080/healthz.json
           node .github/scripts/check-browser-startup.mjs http://127.0.0.1:8080
 
       - name: Publish verified image
