@@ -274,6 +274,8 @@ export default defineConfig(() => {
                     },
                     chunkFileNames: 'js/[name]-[hash].js',
                     entryFileNames: 'js/[name]-[hash].js',
+                    // Manual groups may form cycles; initialize modules in source order across chunks.
+                    strictExecutionOrder: true,
                     codeSplitting: {
                         includeDependenciesRecursively: false,
                         groups: [

@@ -27,10 +27,14 @@ jobs:
 
       - uses: docker/setup-buildx-action@v4
 
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '26'
+
       - uses: docker/build-push-action@v7
         with:
           context: .
-          push: true
+          load: true
           tags: |
             ghcr.io/pwj2333/ezbookkeeping:latest
             ghcr.io/pwj2333/ezbookkeeping:sha-${{ github.sha }}
@@ -39,3 +43,18 @@ jobs:
             BUILD_PIPELINE=1
             CHECK_3RD_API=0
             BUILD_NODE_OPTIONS=--max-old-space-size=4096
+
+      - name: Check production desktop and mobile startup
+        env:
+          CHROME_BIN: /usr/bin/google-chrome
+        run: |
+          set -eu
+          docker run -d --name ezbookkeeping-check -p 127.0.0.1:8080:8080 ghcr.io/pwj2333/ezbookkeeping:sha-${{ github.sha }}
+          trap 'docker logs ezbookkeeping-check; docker rm -f ezbookkeeping-check' EXIT
+          curl --retry 20 --retry-connrefused --retry-delay 1 --fail http://127.0.0.1:8080/healthz.json
+          node .github/scripts/check-browser-startup.mjs http://127.0.0.1:8080
+
+      - name: Publish verified image
+        run: |
+          docker push ghcr.io/pwj2333/ezbookkeeping:sha-${{ github.sha }}
+          docker push ghcr.io/pwj2333/ezbookkeeping:latest

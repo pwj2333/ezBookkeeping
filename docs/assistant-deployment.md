@@ -8,6 +8,8 @@
 
 仓库的 Compose 使用新的 `fresh-*` 卷；部署时另设项目名，例如先运行 `docker compose -p ezbookkeeping-ai pull`，再运行 `docker compose -p ezbookkeeping-ai up -d --no-build`，避免加载旧部署数据。旧服务器的容器、数据库和附件须先备份核验，镜像未发布成功时不切换。保留旧容器和数据用于回滚。
 
+镜像发布前，Actions 会启动构建出的容器，使用 Chrome 分别执行桌面和移动端的生产脚本，检查登录表单渲染及未捕获异常。该检查用于防止静态文件返回 200、但 JavaScript 启动失败导致白屏；不替代登录后的业务验收。可用 `CHROME_BIN=/path/to/chrome node .github/scripts/check-browser-startup.mjs http://127.0.0.1:8080` 本地复查。
+
 在服务器项目目录创建 `.env`（权限 `600`），设置：
 
 ```dotenv
