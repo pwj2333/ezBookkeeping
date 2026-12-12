@@ -188,6 +188,11 @@ func getTokenClaims(c *core.WebContext, source TokenSourceType, allowedNormalTok
 
 	if err != nil {
 		log.Warnf(c, "[authorization.getTokenClaims] failed to parse token, because %s", err.Error())
+		// A stored token can outlive an app reset or secret rotation. Report it as an
+		// invalid login session so the browser clears it instead of retrying every API.
+		if source == TOKEN_SOURCE_TYPE_HEADER && err == errs.ErrInvalidToken {
+			return nil, nil, errs.ErrCurrentInvalidToken
+		}
 		return nil, nil, errs.Or(err, errs.ErrUnauthorizedAccess)
 	}
 

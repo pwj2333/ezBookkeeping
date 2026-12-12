@@ -238,6 +238,15 @@ func encryptedWecom(t *testing.T, plain []byte, key, corp string) string {
 	return base64.StdEncoding.EncodeToString(encrypted)
 }
 
+func TestMalformedSessionReturnsLoginExpiryCode(t *testing.T) {
+	e, _, token := setup(t)
+	response := request(e, "ebk-tk-from-old-deployment", "GET", "/api/v1/assistant/status.json", "")
+	require.Equal(t, http.StatusUnauthorized, response.Code)
+	require.Contains(t, response.Body.String(), `"errorCode":202002`)
+	response = request(e, token, "GET", "/api/v1/assistant/status.json", "")
+	require.Equal(t, http.StatusOK, response.Code)
+}
+
 func TestBotCryptographyAndReplayBoundaries(t *testing.T) {
 	require.Equal(t, "你好…", shortenReply("你好世界", 7))
 	require.Equal(t, "short", shortenReply("short", 10))

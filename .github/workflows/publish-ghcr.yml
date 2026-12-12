@@ -49,6 +49,7 @@ jobs:
       - name: Check production desktop and mobile startup
         env:
           CHROME_BIN: /usr/bin/google-chrome
+          CHECK_AUTHENTICATED: '1'
         run: |
           set -eu
           docker run -d --name ezbookkeeping-check -p 127.0.0.1:8080:8080 ghcr.io/pwj2333/ezbookkeeping:sha-${{ github.sha }}
