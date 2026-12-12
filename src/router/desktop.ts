@@ -46,7 +46,6 @@ import BrowserCacheSettingPage from '@/views/desktop/settings/BrowserCacheSettin
 import DeveloperToolsPage from '@/views/desktop/settings/DeveloperToolsPage.vue';
 
 import ExchangeRatesListPage from '@/views/desktop/exchangerates/ListPage.vue';
-import EnterprisePage from '@/views/enterprise/EnterprisePage.vue';
 
 function checkLogin(): NavigationGuardReturn {
     if (!isUserLogined()) {
@@ -310,13 +309,6 @@ const router = createRouter({
             path: '/unlock',
             component: UnlockPage,
             beforeEnter: checkLocked
-        },
-        {
-            path: '/enterprise/:section',
-            component: EnterprisePage,
-            beforeEnter: checkLogin,
-            props: true,
-            meta: { title: 'Enterprise' }
         }
     ],
 })

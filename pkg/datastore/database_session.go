@@ -14,9 +14,6 @@ type DatabaseSession interface {
 	// Select sets the selected columns or expression
 	Select(str string) DatabaseSession
 
-	// Join adds a joined table to the query.
-	Join(joinOperator string, tableName any, condition any, args ...any) DatabaseSession
-
 	// Insert inserts one or more records into the database
 	Insert(beans ...any) (int64, error)
 
@@ -89,12 +86,6 @@ func (s *XOrmSession) Table(tableNameOrBean any) DatabaseSession {
 // Select sets the selected columns or expression
 func (s *XOrmSession) Select(str string) DatabaseSession {
 	s.Session.Select(str)
-	return s
-}
-
-// Join adds a joined table to the query.
-func (s *XOrmSession) Join(joinOperator string, tableName any, condition any, args ...any) DatabaseSession {
-	s.Session.Join(joinOperator, tableName, condition, args...)
 	return s
 }
 

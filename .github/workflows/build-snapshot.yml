@@ -73,9 +73,8 @@ jobs:
           build-unix-time: ${{ needs.setup.outputs.build-unix-time }}
           build-date: ${{ needs.setup.outputs.build-date }}
           build-node-options: ${{ vars.BUILD_NODE_OPTIONS }}
-          check-3rd-api: '0'
-          # Snapshot artifacts are built for deployment; tests run in the dedicated CI workflow.
-          skip-tests: '1'
+          check-3rd-api: ${{ vars.CHECK_3RD_API }}
+          skip-tests: ${{ vars.SKIP_TESTS }}
           platform: linux/amd64
           platform-name: linux-amd64
           docker-push: ${{ needs.setup.outputs.docker-push }}
@@ -110,8 +109,8 @@ jobs:
           build-unix-time: ${{ needs.setup.outputs.build-unix-time }}
           build-date: ${{ needs.setup.outputs.build-date }}
           build-node-options: ${{ vars.BUILD_NODE_OPTIONS }}
-          check-3rd-api: '0'
-          skip-tests: '1'
+          check-3rd-api: ${{ vars.CHECK_3RD_API }}
+          skip-tests: ${{ vars.SKIP_TESTS }}
           platform: ${{ matrix.platform }}
           platform-name: ${{ matrix.platform-name }}
           docker-push: ${{ needs.setup.outputs.docker-push }}
@@ -158,8 +157,8 @@ jobs:
         with:
           build-unix-time: ${{ needs.setup.outputs.build-unix-time }}
           build-date: ${{ needs.setup.outputs.build-date }}
-          check-3rd-api: '0'
-          skip-tests: '1'
+          check-3rd-api: ${{ vars.CHECK_3RD_API }}
+          skip-tests: ${{ vars.SKIP_TESTS }}
           backend-artifact-name-prefix: ${{ needs.setup.outputs.ezbookkeeping-backend-artifact-name-prefix }}
 
   build-macos-backend:
@@ -175,8 +174,8 @@ jobs:
           architecture: arm64
           build-unix-time: ${{ needs.setup.outputs.build-unix-time }}
           build-date: ${{ needs.setup.outputs.build-date }}
-          check-3rd-api: '0'
-          skip-tests: '1'
+          check-3rd-api: ${{ vars.CHECK_3RD_API }}
+          skip-tests: ${{ vars.SKIP_TESTS }}
           backend-artifact-name-prefix: ${{ needs.setup.outputs.ezbookkeeping-backend-artifact-name-prefix }}
 
   build-freebsd-backend:

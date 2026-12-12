@@ -4,10 +4,6 @@ TYPE=""
 NO_LINT="0"
 NO_TEST="0"
 SKIP_TESTS="${SKIP_TESTS}"
-# Keep the CI convention that SKIP_TESTS=1 means skip the complete test suite.
-if [ "$SKIP_TESTS" = "1" ]; then
-    SKIP_TESTS='.*'
-fi
 RELEASE=${RELEASE_BUILD:-"0"}
 RELEASE_TYPE="unknown"
 VERSION=""

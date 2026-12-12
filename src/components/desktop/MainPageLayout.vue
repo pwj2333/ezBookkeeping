@@ -88,16 +88,6 @@
                                     </v-btn>
                                 </router-link>
 
-                                <router-link to="/enterprise/workbench" v-if="enterpriseStore.can('enterprise:read')">
-                                    <v-btn class="top-navigation-button ms-1" density="comfortable" variant="text" :icon="true"
-                                           :aria-label="tt('Enterprise')"
-                                           :active="isTopNavigationActive('/enterprise')"
-                                           :color="isTopNavigationActive('/enterprise') ? 'primary' : 'default'">
-                                        <v-icon icon="mdi-domain" size="24" />
-                                        <v-tooltip activator="parent">{{ tt('Enterprise') }}</v-tooltip>
-                                    </v-btn>
-                                </router-link>
-
                                 <router-link class="d-inline-flex align-center" to="/transaction/list?pageType=0&dateType=7"
                                              v-if="showAddTransactionButtonInDesktopNavbar">
                                     <v-btn class="add-transaction-button ms-2" color="primary" density="comfortable" variant="flat"
@@ -201,7 +191,6 @@ import { useRootStore } from '@/stores/index.ts';
 import { useSettingsStore } from '@/stores/setting.ts';
 import { useUserStore } from '@/stores/user.ts';
 import { useDesktopPageStore } from '@/stores/desktopPage.ts';
-import { useEnterpriseStore } from '@/stores/enterprise.ts';
 
 import { APPLICATION_LOGO_PATH } from '@/consts/asset.ts';
 import { ThemeType } from '@/core/theme.ts';
@@ -248,7 +237,6 @@ const rootStore = useRootStore();
 const settingsStore = useSettingsStore();
 const userStore = useUserStore();
 const desktopPageStore = useDesktopPageStore();
-const enterpriseStore = useEnterpriseStore();
 
 const logouting = ref<boolean>(false);
 const showVerticalOverlayMenu = ref<boolean>(false);

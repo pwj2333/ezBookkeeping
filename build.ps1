@@ -7,11 +7,7 @@ param(
     [switch]$Help
 )
 
-  $script:SkipTests = $env:SKIP_TESTS
-  # Keep the CI convention that SKIP_TESTS=1 means skip the complete test suite.
-  if ($script:SkipTests -eq "1") {
-      $script:SkipTests = ".*"
-  }
+$script:SkipTests = $env:SKIP_TESTS
 $script:ReleaseType = "unknown"
 $script:Version = ""
 $script:CommitHash = ""

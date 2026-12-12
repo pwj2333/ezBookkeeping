@@ -1,2 +1,0 @@
-﻿# Task 8
-Implement voucher header and journal entry models in pkg/models. Voucher is book-scoped and linked to an approved ExpenseDocument source. Journal entries have subject, debit, credit, auxiliary IDs. Add ValidateBalanced requiring total debit == total credit and at least one line. Add Post locking edits/deletes; posted vouchers only void/reverse. Add ExpenseDocument conversion helper generating balanced voucher (debit expense subject, credit cash account). Register models in cmd/database.go and tests.

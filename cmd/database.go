@@ -1,14 +1,11 @@
 package cmd
 
 import (
-	"fmt"
-
 	"github.com/urfave/cli/v3"
 
 	"github.com/mayswind/ezbookkeeping/pkg/core"
 	"github.com/mayswind/ezbookkeeping/pkg/datastore"
 	"github.com/mayswind/ezbookkeeping/pkg/log"
-	"github.com/mayswind/ezbookkeeping/pkg/migration"
 	"github.com/mayswind/ezbookkeeping/pkg/models"
 )
 
@@ -22,31 +19,7 @@ var Database = &cli.Command{
 			Usage:  "Update database structure",
 			Action: bindAction(updateDatabaseStructure),
 		},
-		{
-			Name:  "migrate",
-			Usage: "Migrate legacy per-user data into enterprise books",
-			Flags: []cli.Flag{
-				&cli.StringFlag{Name: "backup-dir", Usage: "Directory for the pre-migration SQLite backup"},
-				&cli.StringFlag{Name: "error-report", Usage: "Path for migration error rows"},
-			},
-			Action: bindAction(migrateLegacyDatabase),
-		},
 	},
-}
-
-func migrateLegacyDatabase(c *core.CliContext) error {
-	config, err := initializeSystem(c)
-	if err != nil {
-		return err
-	}
-	if config.DatabaseConfig.DatabaseType != "sqlite3" {
-		return fmt.Errorf("database migration only supports sqlite3")
-	}
-	result, err := migration.MigrateSQLite(config.DatabaseConfig.DatabasePath, migration.Options{BackupDir: c.String("backup-dir"), ErrorReportPath: c.String("error-report")})
-	if result != nil {
-		log.CliInfof(c, "[database.migrateLegacyDatabase] batch=%s source_version=%d target_version=%s backup=%s users=%d accounts=%d categories=%d transactions=%d errors=%d", result.BatchID, result.SourceDatabaseVersion, result.TargetDatabaseVersion, result.BackupPath, result.UsersMigrated, result.AccountsMigrated, result.CategoriesMigrated, result.TransactionsMigrated, len(result.Errors))
-	}
-	return err
 }
 
 func updateDatabaseStructure(c *core.CliContext) error {
@@ -79,14 +52,6 @@ func updateAllDatabaseTablesStructure(c *core.CliContext) error {
 	}
 
 	log.BootInfof(c, "[database.updateAllDatabaseTablesStructure] user table maintained successfully")
-
-	err = datastore.Container.UserStore.SyncStructs(new(models.Enterprise), new(models.Book), new(models.EnterpriseMember), new(models.EnterpriseRole), new(models.EnterpriseRolePermission), new(models.AccountingSubject), new(models.AccountingAuxiliary), new(models.ExpenseDocument), new(models.ExpenseDetail), new(models.ExpenseItemTemplate), new(models.Voucher), new(models.VoucherLine), new(models.FinancialPeriod), new(models.AuditLog))
-
-	if err != nil {
-		return err
-	}
-
-	log.BootInfof(c, "[database.updateAllDatabaseTablesStructure] enterprise tables maintained successfully")
 
 	err = datastore.Container.UserStore.SyncStructs(new(models.TwoFactor))
 

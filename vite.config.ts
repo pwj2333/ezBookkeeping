@@ -239,8 +239,7 @@ export default defineConfig(() => {
                 'firefox128',
                 'safari16.4'
             ],
-            // ponytail: keep Rolldown's cross-chunk export bindings intact; terser output misbinds them here.
-            minify: false,
+            minify: 'terser',
             outDir: BUILD_DIR,
             sourcemap: false,
             assetsInlineLimit: 0,
@@ -273,7 +272,6 @@ export default defineConfig(() => {
                     },
                     chunkFileNames: 'js/[name]-[hash].js',
                     entryFileNames: 'js/[name]-[hash].js',
-                    /* codeSplitting disabled: Rolldown manual groups broke shared init bindings.
                     codeSplitting: {
                         includeDependenciesRecursively: false,
                         groups: [
@@ -343,7 +341,6 @@ export default defineConfig(() => {
                             }
                         ]
                     }
-                    */
                 },
                 treeshake: false
             },
