@@ -226,8 +226,9 @@ func TestInboxDedupAndConfirmationOwnership(t *testing.T) {
 	again, err := e.enqueue(1, "web", "", "session-123", "event-123", "查余额", "Asia/Shanghai", auth)
 	require.NoError(t, err)
 	require.Equal(t, first.Id, again.Id)
-	_, err = e.enqueue(1, "web", "", "session-123", "event-456", "再查", "Asia/Shanghai", auth)
-	require.Error(t, err)
+	queued, err := e.enqueue(1, "web", "", "session-123", "event-456", "再查", "Asia/Shanghai", auth)
+	require.NoError(t, err)
+	require.Equal(t, "queued", queued.Status)
 	op := models.AssistantOperation{Id: "operation", TaskId: first.Id, Uid: 1, Status: "waiting", Expires: time.Now().Add(time.Minute).Unix()}
 	_, err = db.Insert(&op)
 	require.NoError(t, err)

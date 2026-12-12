@@ -365,7 +365,7 @@ func (e *Engine) wecomStream(receipt *models.AssistantTask) (string, bool, error
 	task := receipt
 	if receipt.FollowTaskId != "" {
 		task = &models.AssistantTask{}
-		found, err := e.db().NewSession(core.NewNullContext()).Where("id = ? AND uid = ? AND actor = ? AND channel = ?", receipt.FollowTaskId, receipt.Uid, receipt.Actor, "wecom").Get(task)
+		found, err := e.db().NewSession(core.NewNullContext()).Where("id = ? AND uid = ? AND actor = ? AND channel = ?", receipt.FollowTaskId, receipt.Uid, receipt.Actor, receipt.Channel).Get(task)
 		if err != nil {
 			return "", false, err
 		}
@@ -373,11 +373,14 @@ func (e *Engine) wecomStream(receipt *models.AssistantTask) (string, bool, error
 			return "原任务不存在，请在网页核对执行记录。", true, nil
 		}
 	}
-	if task.Status == "pending" || task.Status == "running" {
+	if task.Status == "pending" || task.Status == "running" || task.Status == "queued" {
 		// ponytail: passive streams expire after six minutes. No credential-bearing response_url is stored.
 		// Finish before that limit; unusually long work remains visible in the web execution log.
 		if time.Since(time.UnixMilli(receipt.Created)) > 330*time.Second {
 			return "任务仍在处理，请在网页 AI 助手的执行记录查看最终结果，不要重复提交。", true, nil
+		}
+		if task.Status == "queued" {
+			return "补充已收到，上一项完成后会接着处理。", false, nil
 		}
 		return "已收到，正在处理，请稍候…", false, nil
 	}
@@ -480,25 +483,6 @@ func (e *Engine) receiveBot(channel, tenant, sender, event, text string, request
 		}
 	} else if !found {
 		output = "请先登录 ezBookkeeping，进入 AI 助手 → 机器人绑定，生成绑定码后在此私聊发送。"
-	} else if len(fields) == 2 && (fields[0] == "确认" || fields[0] == "取消" || fields[0] == "confirm" || fields[0] == "cancel") {
-		now := time.Now().UnixMilli()
-		receipt := models.AssistantTask{Id: randomID(), EventKey: key, Uid: userID, Channel: channel, Actor: actor, Session: actor, Timezone: timezone, Input: text, Output: "已收到，结果稍后回复。", Status: "complete", Created: now, Updated: now, ReplyPending: channel == "feishu" || socket, Auth: jsonString(route)}
-		err = e.db().DoTransaction(core.NewNullContext(), func(s datastore.DatabaseSession) error {
-			follow, err := confirmTask(s, userID, actor, fields[1], fields[0] == "确认" || fields[0] == "confirm")
-			if err != nil {
-				return err
-			}
-			if channel == "wecom" {
-				receipt.FollowTaskId = follow
-			}
-			_, err = s.Insert(&receipt)
-			return err
-		})
-		if err == nil {
-			e.notify()
-			return &receipt, nil
-		}
-		output = err.Error()
 	} else if strings.HasPrefix(text, "[暂不支持") {
 		output = "当前机器人支持文字对话。票据图片及文件请先在网页 AI 助手上传，再将附件编号和处理要求发给我。"
 	}
@@ -511,20 +495,6 @@ func (e *Engine) receiveBot(channel, tenant, sender, event, text string, request
 		}
 		if !conf.Enabled {
 			output = "AI 助手已停用。"
-		}
-		count, err := e.db().NewSession(core.NewNullContext()).Where("uid = ? AND created > ?", userID, now-int64(24*time.Hour/time.Millisecond)).Count(new(models.AssistantTask))
-		if err != nil {
-			return nil, err
-		}
-		if count >= int64(conf.DailyLimit) {
-			output = "已达到每日任务限额。"
-		}
-		active, err := e.db().NewSession(core.NewNullContext()).Where("uid = ? AND session = ? AND status IN (?, ?, ?)", userID, actor, "pending", "running", "waiting").Count(new(models.AssistantTask))
-		if err != nil {
-			return nil, err
-		}
-		if active > 0 {
-			output = "当前会话有任务执行中或待确认，请先完成或取消。"
 		}
 		if len(text) > 12000 || text == "" {
 			output = "请发送长度在 1–12000 字节内的文字。"
@@ -539,7 +509,32 @@ func (e *Engine) receiveBot(channel, tenant, sender, event, text string, request
 	if strings.HasPrefix(text, "绑定 ") || strings.HasPrefix(text, "bind ") {
 		task.Input = "[绑定账号]"
 	}
-	if _, err = e.db().NewSession(core.NewNullContext()).Insert(&task); err != nil {
+	currentConfig, loadErr := e.loadConfig()
+	if loadErr != nil {
+		return nil, loadErr
+	}
+	err = e.db().DoTransaction(core.NewNullContext(), func(s datastore.DatabaseSession) error {
+		if task.Status == "pending" {
+			if err := routeConversation(s, &task); err != nil {
+				return err
+			}
+			if task.Status == "pending" {
+				count, err := s.Where("uid = ? AND created > ?", userID, now-int64(24*time.Hour/time.Millisecond)).Count(new(models.AssistantTask))
+				if err != nil {
+					return err
+				}
+				if count >= int64(currentConfig.DailyLimit) {
+					task.Status, task.Output = "complete", "今天的处理次数已达上限，待确认和补充仍可继续，新的请求请稍后再发。"
+				}
+			}
+			if channel == "feishu" && task.Status == "complete" {
+				task.ReplyPending = true
+			}
+		}
+		_, err := s.Insert(&task)
+		return err
+	})
+	if err != nil {
 		found, _ := e.db().NewSession(core.NewNullContext()).Where("event_key = ?", key).Get(&existing)
 		if found {
 			return &existing, nil
@@ -615,6 +610,13 @@ func (e *Engine) deliverReplies(ctx context.Context) {
 			continue
 		}
 		body := task.Output
+		if task.FollowTaskId != "" {
+			content, finished, err := e.wecomStream(&task)
+			if err != nil || !finished {
+				continue
+			}
+			body = content
+		}
 		// Keep outbound Feishu replies concise while preserving confirmation commands.
 		if len(body) > 1900 {
 			body = shortenReply(body, 1500) + "\n完整内容请登录 Web 助手核对。"

@@ -17,11 +17,11 @@
                     <template v-for="operation in entry.operations" :key="operation.id">
                         <div v-if="operation.status === 'waiting'" class="confirmation">
                             <strong>需要你确认：{{ operation.description || operation.name }}</strong>
-                            <pre>{{ pretty(operation.arguments) }}</pre>
+                            <p>请核对上面的操作摘要；也可以在输入框补充或修改。</p>
                             <button type="button" :disabled="busy" @click="confirm(operation.id, true)">确认执行</button>
                             <button type="button" :disabled="busy" @click="confirm(operation.id, false)">取消</button>
                         </div>
-                        <details><summary>{{ operation.description || operation.name }} · {{ stateLabel(operation.status) }}</summary><pre>{{ pretty(operation.arguments) }}</pre><pre>{{ pretty(operation.result) }}</pre></details>
+                        <details><summary>{{ operation.description || operation.name }} · {{ stateLabel(operation.status) }} · 技术详情</summary><pre>{{ pretty(operation.arguments) }}</pre><pre>{{ pretty(operation.result) }}</pre></details>
                         <button v-if="['data_export', 'data_export_tsv'].includes(operation.name) && operation.status === 'complete'" type="button" @click="download(operation.id, operation.name)">下载文件</button>
                     </template>
                 </article>
@@ -31,9 +31,9 @@
                 <ul><li v-for="file in files" :key="file.id">{{ file.name }} · 附件编号：<code>{{ file.id }}</code> <button type="button" @click="useFile(file)">插入指令</button><button type="button" @click="removeFile(file.id)">删除附件</button></li></ul>
             </details>
             <form class="composer" @submit.prevent="send">
-                <label for="assistant-input">你的指令</label><textarea id="assistant-input" v-model="input" rows="3" maxlength="6000" placeholder="请输入要查询或执行的操作" :disabled="busy" />
-                <button type="submit" :disabled="busy || !input.trim() || !status?.enabled || pending">{{ busy ? '发送中…' : '发送' }}</button>
-                <p v-if="pending">当前会话有执行中或待确认的任务，完成后可继续。</p>
+                <p>可说“记住：以后默认使用人民币”保存偏好，“查看偏好”核对，“清除偏好”删除。</p><label for="assistant-input">你的指令</label><textarea id="assistant-input" v-model="input" rows="3" maxlength="6000" placeholder="请输入要查询或执行的操作" :disabled="busy" />
+                <button type="submit" :disabled="busy || !input.trim() || !status?.enabled">{{ busy ? '发送中…' : '发送' }}</button>
+                <p v-if="pending">可以直接回复“确认／取消”，或补充信息；正在执行时会保存补充，随后继续处理。</p>
             </form>
         </template>
 
@@ -48,7 +48,7 @@
         <template v-else-if="tab === 'records'">
             <button type="button" @click="refresh">刷新执行记录</button>
             <article v-for="entry in tasks" :key="entry.task.id" class="turn"><strong>{{ entry.task.channel }} · {{ stateLabel(entry.task.status) }}</strong><p>{{ entry.task.input }}</p><p class="assistant-message">{{ entry.task.output }}</p>
-                <div v-for="operation in entry.operations" :key="operation.id"><details><summary>{{ operation.description || operation.name }} · {{ stateLabel(operation.status) }}</summary><pre>{{ pretty(operation.arguments) }}</pre><pre>{{ pretty(operation.result) }}</pre></details><div v-if="operation.status === 'waiting'"><button type="button" :disabled="busy" @click="confirm(operation.id, true)">确认执行</button><button type="button" :disabled="busy" @click="confirm(operation.id, false)">取消</button></div><button v-if="['data_export', 'data_export_tsv'].includes(operation.name) && operation.status === 'complete'" type="button" @click="download(operation.id, operation.name)">下载文件</button></div>
+                <div v-for="operation in entry.operations" :key="operation.id"><details><summary>{{ operation.description || operation.name }} · {{ stateLabel(operation.status) }} · 技术详情</summary><pre>{{ pretty(operation.arguments) }}</pre><pre>{{ pretty(operation.result) }}</pre></details><div v-if="operation.status === 'waiting'"><button type="button" :disabled="busy" @click="confirm(operation.id, true)">确认执行</button><button type="button" :disabled="busy" @click="confirm(operation.id, false)">取消</button></div><button v-if="['data_export', 'data_export_tsv'].includes(operation.name) && operation.status === 'complete'" type="button" @click="download(operation.id, operation.name)">下载文件</button></div>
             </article>
         </template>
 
@@ -94,8 +94,8 @@ const session = ref(crypto.randomUUID()); const timezone = Intl.DateTimeFormat()
 let timer: ReturnType<typeof setInterval> | undefined;
 const tabs = computed(() => [{key:'chat',name:'对话'},{key:'bindings',name:'机器人绑定'},{key:'records',name:'执行记录'},...(status.value?.admin ? [{key:'settings',name:'模型与渠道'}] : [])]);
 const conversation = computed(() => tasks.value.filter(item => item.task.session === session.value).slice().reverse());
-const pending = computed(() => conversation.value.some(item => ['pending','running','waiting'].includes(item.task.status)));
-function stateLabel(state: string): string { return ({pending:'等待处理',running:'执行中',waiting:'等待确认',approved:'已确认',complete:'已完成',failed:'失败',uncertain:'结果待核对',cancelled:'已取消'} as Record<string,string>)[state] || state; }
+const pending = computed(() => conversation.value.some(item => ['pending','running','waiting','blocked','queued'].includes(item.task.status)));
+function stateLabel(state: string): string { return ({pending:'等待处理',running:'执行中',waiting:'等待确认',blocked:'等待你的回复',queued:'补充已收到',superseded:'已由新方案替代',approved:'已确认',complete:'已完成',failed:'失败',uncertain:'结果待核对',cancelled:'已取消'} as Record<string,string>)[state] || state; }
 function pretty(value: string): string { if (!value) return ''; try { return JSON.stringify(JSON.parse(value), null, 2); } catch { return value; } }
 function showError(value: unknown): void { const item = value as { response?: { data?: { message?: string } }; message?: string }; error.value = item?.response?.data?.message || item?.message || '操作失败，请重试。'; }
 async function refresh(): Promise<void> { if (loading.value) return; loading.value = true; try { const response = await services.assistantGet<TaskEntry[]>('tasks'); tasks.value = response.data.result || []; } catch (e) { showError(e); } finally { loading.value = false; } }

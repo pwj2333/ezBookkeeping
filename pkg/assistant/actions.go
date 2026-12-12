@@ -18,6 +18,7 @@ import (
 	"github.com/mayswind/ezbookkeeping/pkg/core"
 	"github.com/mayswind/ezbookkeeping/pkg/models"
 	"github.com/mayswind/ezbookkeeping/pkg/services"
+	"github.com/mayswind/ezbookkeeping/pkg/utils"
 )
 
 type action struct {
@@ -30,8 +31,8 @@ type action struct {
 var actions = []action{
 	{"accounts_list", "查询账户、币种及余额", "GET", "/accounts/list.json", models.AccountListRequest{}, false},
 	{"accounts_get", "查询单个账户详情", "GET", "/accounts/get.json", models.AccountGetRequest{}, false},
-	{"accounts_create", "创建账户；余额用金额字符串，须明确币种", "POST", "/accounts/add.json", models.AccountCreateRequest{}, true},
-	{"accounts_modify", "修改账户；先查询原值", "POST", "/accounts/modify.json", models.AccountModifyRequest{}, false},
+	{"accounts_create", "创建账户；balance和creditCardLimit必须是最小货币单位的整数字符串，人民币141030.59元传14103059；须明确币种", "POST", "/accounts/add.json", models.AccountCreateRequest{}, true},
+	{"accounts_modify", "修改账户；先查询原值；balance和creditCardLimit为最小货币单位的整数字符串", "POST", "/accounts/modify.json", models.AccountModifyRequest{}, false},
 	{"accounts_hide", "隐藏或显示账户", "POST", "/accounts/hide.json", models.AccountHideRequest{}, false},
 	{"accounts_reconcile", "设置账户对账截止时间", "POST", "/accounts/update/last_reconciled_time.json", models.AccountUpdateLastReconciledTimeRequest{}, false},
 	{"accounts_move", "调整账户顺序", "POST", "/accounts/move.json", models.AccountMoveRequest{}, false},
@@ -153,6 +154,13 @@ func (a action) schema() *jsonschema.Schema {
 	r := jsonschema.Reflector{Anonymous: true, ExpandedStruct: true, RequiredFromJSONSchemaTags: true, FieldNameTag: tag}
 	s := r.Reflect(a.Input)
 	s.Version = ""
+	if a.Name == "accounts_create" || a.Name == "accounts_modify" {
+		for _, key := range []string{"balance", "creditCardLimit"} {
+			if field, found := s.Properties.Get(key); found {
+				field.Description = "最小货币单位的整数字符串，例如人民币141030.59元传\"14103059\"；禁止使用浮点运算。"
+			}
+		}
+	}
 	if a.Name == "profile_update" {
 		for _, field := range []string{"password", "oldPassword"} {
 			s.Properties.Delete(field)
@@ -191,7 +199,21 @@ func normalizeArguments(a *action, raw json.RawMessage, operationID string) ([]b
 			}
 		}
 	}
+	for _, key := range s.Required {
+		if key == "clientSessionId" {
+			continue
+		}
+		value, present := fields[key]
+		if !present || string(value) == "null" || string(value) == `""` {
+			return nil, fmt.Errorf("缺少必填信息 %s：先查询已有资料；不能确定时只向用户询问该业务信息", key)
+		}
+	}
 	if a.Method == "POST" {
+		if a.Name == "accounts_create" || a.Name == "accounts_modify" {
+			if err := normalizeAccountAmounts(fields); err != nil {
+				return nil, err
+			}
+		}
 		if _, ok := s.Properties.Get("clientSessionId"); ok {
 			fields["clientSessionId"], _ = json.Marshal(operationID)
 		}
@@ -205,6 +227,46 @@ func normalizeArguments(a *action, raw json.RawMessage, operationID string) ([]b
 		return encoded, nil
 	}
 	return json.Marshal(fields)
+}
+
+func normalizeAccountAmounts(fields map[string]json.RawMessage) error {
+	var color string
+	if json.Unmarshal(fields["color"], &color) == nil && strings.HasPrefix(color, "#") {
+		fields["color"], _ = json.Marshal(strings.TrimPrefix(color, "#"))
+	}
+	for _, key := range []string{"balance", "creditCardLimit"} {
+		var value string
+		if raw, found := fields[key]; !found || string(raw) == "null" {
+			continue
+		} else if json.Unmarshal(raw, &value) != nil {
+			return errors.New("账户金额需要字符串")
+		}
+		if value == "" {
+			continue
+		}
+		// Decimal notation is unambiguously major units; integer strings already follow the official API.
+		amount, err := utils.StringToInt64(value)
+		if strings.Contains(value, ".") {
+			amount, err = utils.ParseAmount(value)
+		}
+		if err != nil || amount < models.MinimumTransactionAmount || amount > models.MaximumTransactionAmount {
+			return errors.New("金额格式无效，请使用范围内且最多两位小数的金额")
+		}
+		fields[key], _ = json.Marshal(utils.Int64ToString(amount))
+	}
+	if raw, found := fields["subAccounts"]; found && string(raw) != "null" {
+		var children []map[string]json.RawMessage
+		if json.Unmarshal(raw, &children) != nil {
+			return errors.New("子账户格式无效")
+		}
+		for _, child := range children {
+			if err := normalizeAccountAmounts(child); err != nil {
+				return err
+			}
+		}
+		fields["subAccounts"], _ = json.Marshal(children)
+	}
+	return nil
 }
 
 func (e *Engine) invoke(ctx context.Context, token, timezone string, a *action, args []byte) (string, error) {

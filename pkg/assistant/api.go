@@ -237,22 +237,24 @@ func (e *Engine) enqueue(userID int64, channel, actor, session, event, text, tim
 		return &existing, nil
 	}
 	now := time.Now().UnixMilli()
-	count, err := e.db().NewSession(core.NewNullContext()).Where("uid = ? AND created > ?", userID, now-int64(24*time.Hour/time.Millisecond)).Count(new(models.AssistantTask))
-	if err != nil {
-		return nil, err
-	}
-	if count >= int64(conf.DailyLimit) {
-		return nil, errors.New("已达到每日任务限额")
-	}
-	active, err := e.db().NewSession(core.NewNullContext()).Where("uid = ? AND session = ? AND status IN (?, ?, ?)", userID, session, "pending", "running", "waiting").Count(new(models.AssistantTask))
-	if err != nil {
-		return nil, err
-	}
-	if active > 0 {
-		return nil, errors.New("当前会话有任务执行中或待确认，请先完成或取消")
-	}
 	task := &models.AssistantTask{Id: randomID(), EventKey: key, Uid: userID, Channel: channel, Actor: actor, Session: session, Timezone: timezone, Input: text, Status: "pending", Auth: auth, Created: now, Updated: now}
-	if _, err = e.db().NewSession(core.NewNullContext()).Insert(task); err != nil {
+	err = e.db().DoTransaction(core.NewNullContext(), func(s datastore.DatabaseSession) error {
+		if err := routeConversation(s, task); err != nil {
+			return err
+		}
+		if task.Status == "pending" {
+			count, err := s.Where("uid = ? AND created > ?", userID, now-int64(24*time.Hour/time.Millisecond)).Count(new(models.AssistantTask))
+			if err != nil {
+				return err
+			}
+			if count >= int64(conf.DailyLimit) {
+				task.Status, task.Output = "complete", "今天的处理次数已达上限，待确认和补充仍可继续，新的请求请稍后再发。"
+			}
+		}
+		_, err := s.Insert(task)
+		return err
+	})
+	if err != nil {
 		found, _ := e.db().NewSession(core.NewNullContext()).Where("event_key = ?", key).Get(&existing)
 		if found {
 			return &existing, nil
@@ -275,14 +277,22 @@ func (e *Engine) listTasks(c *gin.Context) {
 	}
 	items := make([]gin.H, 0, len(tasks))
 	for _, task := range tasks {
+		operationTaskID := task.Id
+		if task.FollowTaskId != "" {
+			var parent models.AssistantTask
+			found, err := e.db().NewSession(core.NewNullContext()).Where("id = ? AND uid = ? AND channel = ? AND session = ?", task.FollowTaskId, task.Uid, task.Channel, task.Session).Get(&parent)
+			if err == nil && found {
+				task.Status, task.Output, operationTaskID = parent.Status, parent.Output, parent.Id
+			}
+		}
 		var ops []models.AssistantOperation
-		if err := e.db().NewSession(core.NewNullContext()).Where("task_id = ? AND uid = ?", task.Id, uid(c)).OrderBy("created ASC").Find(&ops); err != nil {
+		if err := e.db().NewSession(core.NewNullContext()).Where("task_id = ? AND uid = ?", operationTaskID, uid(c)).OrderBy("created ASC").Find(&ops); err != nil {
 			fail(c, 500, "操作记录读取失败")
 			return
 		}
 		for i := range ops {
 			if a := findAction(ops[i].Name); a != nil {
-				ops[i].Description = a.Summary
+				ops[i].Description = strings.Split(a.Summary, "；")[0]
 			}
 			ops[i].Result = safeToolResult(ops[i].Result)
 		}

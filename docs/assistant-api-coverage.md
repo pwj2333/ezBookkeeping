@@ -27,7 +27,7 @@
 | `GET /data/export.tsv` | `data_export_tsv` | 导出流水 TSV；文件可在网页执行记录下载 |
 | `GET /accounts/list.json` | `accounts_list` | 查询账户、币种及余额 |
 | `GET /accounts/get.json` | `accounts_get` | 查询单个账户详情 |
-| `POST /accounts/add.json` | `accounts_create` | 创建账户；余额用金额字符串，须明确币种 |
+| `POST /accounts/add.json` | `accounts_create` | 创建账户；余额为最小货币单位的整数字符串，明确小数会精确转换，确认时显示正常金额 |
 | `POST /accounts/modify.json` | `accounts_modify` | 修改账户；先查询原值 |
 | `POST /accounts/update/last_reconciled_time.json` | `accounts_reconcile` | 设置账户对账截止时间 |
 | `POST /accounts/hide.json` | `accounts_hide` | 隐藏或显示账户 |
