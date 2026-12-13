@@ -1,6 +1,6 @@
 <template>
     <section class="assistant-panel">
-        <header><h1>AI 助手</h1><p>用对话查账、记账和管理日常数据。每个动作都有可查的执行记录。</p></header>
+        <header><h1>AI 助手</h1><p>可以直接提问、查账或交代任务。需要补充时只要回答缺少的内容，发“？”可查进度。</p></header>
         <p v-if="error" class="notice error" role="alert">{{ error }}</p>
         <p v-if="notice" class="notice" role="status">{{ notice }}</p>
         <nav aria-label="AI 助手页面"><button v-for="item in tabs" :key="item.key" type="button" :aria-pressed="tab === item.key" @click="tab = item.key">{{ item.name }}</button></nav>
@@ -34,7 +34,7 @@
             <form class="composer" @submit.prevent="send">
                 <p>可说“记住：以后默认使用人民币”保存偏好，“查看偏好”核对，“清除偏好”删除。</p><label for="assistant-input">你的指令</label><textarea id="assistant-input" v-model="input" rows="3" maxlength="6000" placeholder="请输入要查询或执行的操作" :disabled="busy" />
                 <button type="submit" :disabled="busy || !input.trim() || !status?.enabled">{{ busy ? '发送中…' : '发送' }}</button>
-                <p v-if="pending">可以直接回复“确认／取消”，或补充信息；正在执行时会保存补充，随后继续处理。</p>
+                <p v-if="pending">对话草稿保留 7 天。可以先问别的问题，稍后补充或说“取消”。</p>
             </form>
         </template>
 
@@ -49,6 +49,11 @@
         <template v-else-if="tab === 'records'">
             <button type="button" @click="refresh">刷新执行记录</button>
             <article v-for="entry in tasks" :key="entry.task.id" class="turn"><strong>{{ entry.task.channel }} · {{ stateLabel(entry.task.status) }}</strong><p>{{ entry.task.input }}</p><p class="assistant-message">{{ entry.task.output }}</p>
+                <p v-if="entry.draft">待补充的请求 · {{ entry.draft }}</p>
+                <p v-if="entry.task.replyState" class="task-state">
+                    企微回复 · {{ deliveryLabel(entry.task.replyState) }} {{ entry.task.replyAt ? localTime(entry.task.replyAt / 1000) : entry.task.replyError }}
+                    <button v-if="status?.admin && entry.task.replyState === 'failed'" type="button" :disabled="busy" @click="resend(entry.task.id)">仅补发结果</button>
+                </p>
                 <div v-for="operation in entry.operations" :key="operation.id"><details><summary>{{ operation.description || operation.name }} · {{ stateLabel(operation.status) }} · 技术详情</summary><pre>{{ pretty(operation.arguments) }}</pre><pre>{{ pretty(operation.result) }}</pre></details><div v-if="operation.status === 'waiting'"><button type="button" :disabled="busy" @click="confirm(operation.id, true)">确认执行</button><button type="button" :disabled="busy" @click="confirm(operation.id, false)">取消</button></div><button v-if="['data_export', 'data_export_tsv'].includes(operation.name) && operation.status === 'complete'" type="button" @click="download(operation.id, operation.name)">下载文件</button></div>
             </article>
         </template>
@@ -73,7 +78,16 @@
             <label class="check"><input type="checkbox" v-model="config.wecomEnabled" /> 启用企微智能机器人</label>
             <label>BotID<input v-model.trim="config.wecomBotId" placeholder="企微机器人配置页的 BotID" /></label><label>长连接 Secret<input v-model="config.wecomBotSecret" type="password" autocomplete="new-password" placeholder="企微 API 模式专用 Secret" /></label>
             <p>请在企微智能机器人设置中选择“API 配置 → 使用长连接”，保存后复制 BotID 和长连接 Secret 到这里。服务器会自动建立连接、发送心跳并在断线后重连，无需填写域名、URL、Token 或 EncodingAESKey。切换模式或更换凭据后，请重新生成企微绑定码并在私聊发送。</p>
-            <p v-if="status?.wecomConnection" class="notice">企微连接：{{ status.wecomConnection.message }}（{{ status.wecomConnection.state }}）</p>
+            <div v-if="status?.wecomConnection" class="notice">
+                <strong>{{ status.wecomConnection.message }}</strong>
+                <template v-if="status.wecomStats">
+                    <p>今日（北京时间）收到 {{ status.wecomStats.received }} 条，企微已接收回复 {{ status.wecomStats.sent }} 条。</p>
+                    <p>正在处理 {{ status.wecomStats.processing }} · 待发送或确认 {{ status.wecomStats.pending }} · 发送失败 {{ status.wecomStats.failed }}</p>
+                    <p>最近心跳 {{ localTime(status.wecomConnection.heartbeat) }} · 最近收到 {{ localTime(status.wecomConnection.lastReceived) }} · 最近回执 {{ localTime(status.wecomConnection.lastReply) }}</p>
+                    <p v-if="status.wecomConnection.lastError">最近断线 {{ localTime(status.wecomConnection.disconnected) }} · {{ status.wecomConnection.lastError }} · 重连 {{ status.wecomConnection.reconnects }} 次</p>
+                    <button type="button" @click="tab = 'records'">查看执行记录与补发结果</button>
+                </template>
+            </div>
             <div class="toolbar"><button type="submit" :disabled="busy">保存配置</button><button type="button" :disabled="busy" @click="testModel">测试已保存的模型</button></div>
             <p>密钥仅保存于后端，星号表示保持现有值；清空后保存表示删除。连接测试会产生少量模型用量，不操作账本。</p>
         </form>
@@ -87,10 +101,10 @@ import services from '@/lib/services.ts';
 
 interface Attachment { id: string; name: string; expires: number }
 interface Binding { id: string; channel: string; sender: string; timezone: string }
-interface Status { enabled: boolean; admin: boolean; adminDirectWrite: boolean; uid: string; bindings: Binding[]; feishuEnabled: boolean; wecomEnabled: boolean; wecomConnection?: { state: string; message: string; updated: number } }
+interface Status { enabled: boolean; admin: boolean; adminDirectWrite: boolean; uid: string; bindings: Binding[]; feishuEnabled: boolean; wecomEnabled: boolean; wecomConnection?: { state: string; message: string; updated: number; heartbeat: number; lastReceived: number; lastReply: number; lastError: string; disconnected: number; reconnects: number }; wecomStats?: { received: number; sent: number; pending: number; failed: number; processing: number } }
 interface Configuration { enabled: boolean; baseUrl: string; apiKey: string; model: string; visionModel: string; timeout: number; maxSteps: number; dailyLimit: number; autoCreate: boolean; adminDirectWrite: boolean; allowPrivateUrl: boolean; feishuEnabled: boolean; feishuAppId: string; feishuAppSecret: string; feishuVerifyToken: string; feishuEncryptKey: string; wecomEnabled: boolean; wecomMode: string; wecomBotId: string; wecomBotSecret: string; wecomToken: string; wecomAesKey: string }
 interface Operation { id: string; name: string; description: string; arguments: string; result: string; status: string }
-interface TaskEntry { task: { id: string; session: string; channel: string; input: string; output: string; status: string }; operations: Operation[] }
+interface TaskEntry { draft?: string; task: { replyState?: string; replyAt?: number; replyError?: string; id: string; session: string; channel: string; input: string; output: string; status: string }; operations: Operation[] }
 const tab = ref('chat'); const status = ref<Status>(); const config = ref<Configuration>(); const tasks = ref<TaskEntry[]>([]);
 const files = ref<Attachment[]>([]);
 const input = ref(''); const error = ref(''); const notice = ref(''); const bindingCode = ref(''); const busy = ref(false); const loading = ref(false);
@@ -99,7 +113,14 @@ let timer: ReturnType<typeof setInterval> | undefined;
 const tabs = computed(() => [{key:'chat',name:'对话'},{key:'bindings',name:'机器人绑定'},{key:'records',name:'执行记录'},...(status.value?.admin ? [{key:'settings',name:'模型与渠道'}] : [])]);
 const conversation = computed(() => tasks.value.filter(item => item.task.session === session.value).slice().reverse());
 const pending = computed(() => conversation.value.some(item => ['pending','running','waiting','blocked','queued'].includes(item.task.status)));
-function stateLabel(state: string): string { return ({pending:'等待处理',running:'执行中',waiting:'等待确认',blocked:'等待你的回复',queued:'补充已收到',superseded:'已由新方案替代',approved:'已确认',complete:'已完成',failed:'失败',uncertain:'结果待核对',cancelled:'已取消'} as Record<string,string>)[state] || state; }
+function stateLabel(state: string): string { return ({expired:'草稿已过期',pending:'等待处理',running:'执行中',waiting:'等待确认',blocked:'等待你的回复',queued:'补充已收到',superseded:'已由新方案替代',approved:'已确认',complete:'已完成',failed:'失败',uncertain:'结果待核对',cancelled:'已取消'} as Record<string,string>)[state] || state; }
+function localTime(seconds: number): string { return seconds ? new Date(seconds * 1000).toLocaleString() : '暂无'; }
+function deliveryLabel(state: string): string { return ({reconnect:'重连后补发',queued:'等待回执',sent:'企微已接收',retry:'等待重试',push:'等待私聊补发',failed:'发送失败',expired:'已过期'} as Record<string,string>)[state] || state; }
+async function resend(id: string): Promise<void> {
+    busy.value = true;
+    try { await services.assistantPost('resend', { id }); notice.value = '已安排补发结果，账务操作不会重复执行。'; await refresh(); }
+    catch (e) { showError(e); } finally { busy.value = false; }
+}
 function pretty(value: string): string { if (!value) return ''; try { return JSON.stringify(JSON.parse(value), null, 2); } catch { return value; } }
 function showError(value: unknown): void { const item = value as { response?: { data?: { message?: string } }; message?: string }; error.value = item?.response?.data?.message || item?.message || '操作失败，请重试。'; }
 async function refresh(): Promise<void> { if (loading.value) return; loading.value = true; try { const response = await services.assistantGet<TaskEntry[]>('tasks'); tasks.value = response.data.result || []; } catch (e) { showError(e); } finally { loading.value = false; } }

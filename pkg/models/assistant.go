@@ -58,11 +58,17 @@ type AssistantTask struct {
 	RequireConfirm bool   `json:"-"`
 	Media          string `xorm:"MEDIUMTEXT" json:"-"`
 	ImportDraft    string `xorm:"MEDIUMTEXT" json:"-"`
+	Draft          string `xorm:"MEDIUMTEXT" json:"-"`
 	ResumeFrom     string `xorm:"VARCHAR(64)" json:"-"`
 	Created        int64  `xorm:"INDEX" json:"created"`
 	Updated        int64  `json:"updated"`
 	ReplyPending   bool   `xorm:"INDEX" json:"-"`
 	ReplyAttempts  int    `json:"-"`
+	ReplyState     string `xorm:"VARCHAR(16)" json:"replyState,omitempty"`
+	ReplyAt        int64  `json:"replyAt,omitempty"`
+	ReplyError     string `xorm:"VARCHAR(96)" json:"replyError,omitempty"`
+	NextReply      int64  `json:"-"`
+	FileAttempts   int    `json:"-"`
 }
 
 type AssistantOperation struct {

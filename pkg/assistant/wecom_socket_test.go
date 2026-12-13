@@ -130,6 +130,9 @@ func TestWecomSocketConversationReconnectAndHeartbeat(t *testing.T) {
 	conf.WecomBotID, conf.WecomBotSecret, conf.Model = "bot", "local-secret", "test"
 	modelCalls, writes := 0, 0
 	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if handleActionPlan(w, r) {
+			return
+		}
 		modelCalls++
 		answer := message{Role: "assistant", Content: "标签已创建。"}
 		if modelCalls == 1 {
@@ -197,13 +200,31 @@ func TestWecomSocketConversationReconnectAndHeartbeat(t *testing.T) {
 	socketMessage(t, conn3, "unsupported-request", "unsupported-message", "[暂不支持的消息类型]")
 	frame = socketReply(t, conn3, "unsupported-request", true)
 	ackSocketFrame(t, conn3, frame, 45009)
-	require.Error(t, <-done3)
+	socketMessage(t, conn3, "progress-request", "progress-message", "？")
+	progress := socketReply(t, conn3, "progress-request", true)
+	ackSocketFrame(t, conn3, progress, 0)
 	var failedReply models.AssistantTask
 	_, err = db.Where("event_key = ?", hash("wecom:"+wecomTenant(conf, "bot")+":unsupported-message")).Get(&failedReply)
 	require.NoError(t, err)
 	require.Equal(t, 1, failedReply.ReplyAttempts)
 	require.True(t, failedReply.ReplyPending)
+	require.Equal(t, "retry", failedReply.ReplyState)
+	require.Greater(t, failedReply.NextReply, time.Now().UnixMilli())
+	_, err = db.ID(failedReply.Id).Cols("next_reply").Update(&models.AssistantTask{})
+	require.NoError(t, err)
+	push := readSocketFrame(t, conn3)
+	require.Equal(t, "aibot_send_msg", push.Cmd)
+	require.Contains(t, string(push.Body), `"chatid":"sender"`)
+	require.Contains(t, string(push.Body), "票据图片")
+	ackSocketFrame(t, conn3, push, 0)
+	require.Eventually(t, func() bool {
+		var receipt models.AssistantTask
+		_, err := db.ID(failedReply.Id).Get(&receipt)
+		return err == nil && !receipt.ReplyPending && receipt.ReplyState == "sent"
+	}, 3*time.Second, 20*time.Millisecond)
 	cancel3()
+	<-done3
+	require.Equal(t, 1, writes)
 }
 
 func TestWecomSocketAuthenticationAndBoundaries(t *testing.T) {

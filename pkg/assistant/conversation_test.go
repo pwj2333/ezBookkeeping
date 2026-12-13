@@ -21,6 +21,9 @@ func TestConversationCorrectionConfirmationAndPreference(t *testing.T) {
 	conf.Model = "test"
 	step, writes := 0, 0
 	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if handleActionPlan(w, r) {
+			return
+		}
 		var payload struct {
 			Messages []message `json:"messages"`
 		}
@@ -107,6 +110,9 @@ func TestBlockedConversationRemembersAnswerAndExpiredConfirmation(t *testing.T) 
 	conf.Model = "test"
 	step := 0
 	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if handleActionPlan(w, r) {
+			return
+		}
 		step++
 		var payload struct {
 			Messages []message `json:"messages"`
@@ -217,6 +223,9 @@ func TestValidationFailureIsRepairedInternally(t *testing.T) {
 	conf.Model = "test"
 	calls, writes := 0, 0
 	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if handleActionPlan(w, r) {
+			return
+		}
 		calls++
 		var payload struct {
 			Messages []message `json:"messages"`

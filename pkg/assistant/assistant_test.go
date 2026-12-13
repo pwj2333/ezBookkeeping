@@ -223,6 +223,9 @@ func TestNamedTransactionAndFalseCompletion(t *testing.T) {
 	conf := defaults()
 	conf.Enabled, conf.AllowPrivateURL, conf.AdminDirectWrite, conf.Model = true, true, true, "test"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if handleActionPlan(w, r) {
+			return
+		}
 		var payload struct{ Messages []message }
 		require.NoError(t, json.NewDecoder(r.Body).Decode(&payload))
 		answer := message{Role: "assistant", Content: "已记账"}
@@ -269,6 +272,9 @@ func TestDirectAdminResumeAndEditRealAccount(t *testing.T) {
 	conf.Enabled, conf.AdminDirectWrite = true, true
 	var account models.Account
 	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if handleActionPlan(w, r) {
+			return
+		}
 		answer := message{Role: "assistant", Content: "已修改账户名称。"}
 		var payload struct{ Messages []message }
 		require.NoError(t, json.NewDecoder(r.Body).Decode(&payload))
@@ -720,6 +726,9 @@ func TestModelToolLoopCreatesOneRealTransaction(t *testing.T) {
 	})
 	step := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if handleActionPlan(w, r) {
+			return
+		}
 		require.Equal(t, "/chat/completions", r.URL.Path)
 		step++
 		var payload map[string]any
@@ -848,6 +857,9 @@ func TestWecomSmartBotConversation(t *testing.T) {
 	conf.Model = "test"
 	modelCalls := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if handleActionPlan(w, r) {
+			return
+		}
 		modelCalls++
 		answer := message{Role: "assistant", Content: "已记录午饭支出 35 元。"}
 		if modelCalls == 1 {

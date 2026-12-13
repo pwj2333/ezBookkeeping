@@ -216,17 +216,85 @@ func preferenceCommand(s datastore.DatabaseSession, receipt *models.AssistantTas
 
 // routeConversation runs with the inbox lock and in the receipt transaction. A message
 // either confirms a specific pending operation, replans it, queues, or starts a new task.
+func progressText(t *models.AssistantTask, elapsed time.Duration) string {
+	switch t.Status {
+	case "queued", "pending":
+		return "已收到，正在排队处理。你可以继续补充信息。"
+	case "running":
+		if elapsed >= 30*time.Second {
+			return "还在处理，结果尚未核实。完成后我会回复，不用重复提交。"
+		}
+		if t.Media != "" || t.ImportDraft != "" {
+			return "我在核对附件和导入进度，请稍候。"
+		}
+		if t.Messages != "" {
+			return "我正在核对账本和操作结果。"
+		}
+		return "我在整理你发来的信息，请稍候。"
+	}
+	return t.Output
+}
+
+func progressRequest(input string) bool {
+	switch strings.TrimRight(strings.TrimSpace(input), "？?！!。 ") {
+	case "", "在吗", "进度", "到哪了", "怎么样了", "处理好了吗", "还在吗", "怎么没回复", "怎么不回复", "怎么没回", "怎么不回", "好了没", "好了吗", "查进度":
+		return strings.TrimSpace(input) != ""
+	}
+	return false
+}
+
 func routeConversation(s datastore.DatabaseSession, receipt *models.AssistantTask) error {
+
 	if receipt.Media == "" {
 		if handled, err := preferenceCommand(s, receipt); handled || err != nil {
 			return err
 		}
 	}
 	var active []models.AssistantTask
-	if err := s.Where("uid = ? AND channel = ? AND session = ? AND actor = ? AND id <> ? AND status IN (?, ?, ?, ?, ?)", receipt.Uid, receipt.Channel, receipt.Session, receipt.Actor, receipt.Id, "pending", "running", "waiting", "blocked", "uncertain").OrderBy("updated DESC").Limit(3).Find(&active); err != nil {
+	q := s.Where("uid = ? AND channel = ? AND session = ? AND actor = ? AND id <> ? AND status IN (?, ?, ?, ?, ?)", receipt.Uid, receipt.Channel, receipt.Session, receipt.Actor, receipt.Id, "pending", "running", "waiting", "blocked", "uncertain")
+	if err := q.OrderBy("updated DESC").Limit(16).Find(&active); err != nil {
 		return err
 	}
+	for i, t := range active {
+		if t.Status == "pending" || t.Status == "running" {
+			active = []models.AssistantTask{active[i]}
+			break
+		}
+	}
+	if receipt.Media == "" && progressRequest(receipt.Input) {
+		receipt.Status, receipt.Output = "complete", "我在。可以直接说“查余额”或“帮我记一笔午餐支出”。"
+		if len(active) > 0 {
+			receipt.Output = "我在。" + progressText(&active[0], time.Since(time.UnixMilli(active[0].Updated)))
+			return nil
+		}
+		var recent []models.AssistantTask
+		if err := s.Where("uid=? AND channel=? AND session=? AND actor=? AND id<>?", receipt.Uid, receipt.Channel, receipt.Session, receipt.Actor, receipt.Id).OrderBy("created DESC").Limit(20).Find(&recent); err != nil {
+			return err
+		}
+		for _, last := range recent {
+			if progressRequest(last.Input) || strings.HasPrefix(last.Input, "[") || last.FollowTaskId != "" {
+				continue
+			}
+			receipt.Output = "我在。上次收到的是“" + shortenReply(last.Input, 100) + "”。\n" + progressText(&last, time.Since(time.UnixMilli(last.Updated))) + "\n如果还有消息没收到回复，请补发遗漏的内容。"
+			break
+		}
+		return nil
+	}
 	command, id := confirmationIntent(receipt.Input)
+	if len(active) > 0 && active[0].Status != "running" && active[0].Status != "pending" {
+		var special []models.AssistantTask
+		for _, t := range active {
+			if t.Draft == "" || t.Status != "blocked" {
+				special = append(special, t)
+			}
+		}
+		if len(special) == 0 && command == "confirm" && id == "" {
+			command = ""
+		}
+		if len(special) > 0 || command != "cancel" {
+			active = special
+		}
+	}
 	if len(active) == 0 {
 		if receipt.Input == "确认导入" && receipt.Media == "" {
 			receipt.Status, receipt.Output = "complete", "没有等待确认的导入预览，没有重复入账。"
@@ -247,6 +315,19 @@ func routeConversation(s datastore.DatabaseSession, receipt *models.AssistantTas
 		return nil
 	}
 	if task.Status == "running" || task.Status == "pending" {
+		if command == "cancel" && task.ImportDraft == "" && task.Messages == "" {
+			n, err := s.Where("id=? AND status IN (?,?) AND messages=?", task.Id, "pending", "running", "").Cols("status", "output").Update(&models.AssistantTask{Status: "cancelled", Output: "这次请求已取消。"})
+			if err != nil {
+				return err
+			}
+			if n == 1 {
+				if _, err := s.Where("uid=? AND channel=? AND actor=? AND session=? AND status=? AND media=?", task.Uid, task.Channel, task.Actor, task.Session, "queued", "").Cols("status", "output").Update(&models.AssistantTask{Status: "cancelled", Output: "补充内容已随原请求一起取消。"}); err != nil {
+					return err
+				}
+				receipt.Status, receipt.Output = "complete", "已取消这次请求。"
+				return nil
+			}
+		}
 		if command != "" || receipt.Input == "确认导入" {
 			receipt.Status, receipt.Output = "complete", "已经收到，上一项正在处理，不会重复执行。结果会继续回复到原消息；执行中的操作无法保证撤回。"
 			return nil
@@ -255,7 +336,7 @@ func routeConversation(s datastore.DatabaseSession, receipt *models.AssistantTas
 		if err != nil {
 			return err
 		}
-		if count >= 8 {
+		if count >= 32 {
 			receipt.Status, receipt.Output = "complete", "已保存多条补充信息，请等我依次处理后再发送。"
 			return nil
 		}
@@ -285,7 +366,7 @@ func routeConversation(s datastore.DatabaseSession, receipt *models.AssistantTas
 				return err
 			}
 		} else {
-			if _, err := s.ID(task.Id).Cols("status", "reply_pending", "output").Update(&models.AssistantTask{Status: "cancelled", Output: "已停止后续处理；此前已完成或结果不确定的操作仍须核对。"}); err != nil {
+			if _, err := s.ID(task.Id).Cols("status", "reply_pending", "output", "draft", "import_draft", "media", "messages").Update(&models.AssistantTask{Status: "cancelled", Output: "已停止后续处理，此前已完成或结果不确定的操作仍须核对。"}); err != nil {
 				return err
 			}
 		}
@@ -303,7 +384,7 @@ func routeConversation(s datastore.DatabaseSession, receipt *models.AssistantTas
 		receipt.Status, receipt.Output = "complete", "预览刚有更新，请核对最新内容后再回复“确认导入”。"
 		return nil
 	}
-	if task.Status != "waiting" && command == "confirm" && task.ImportDraft == "" {
+	if task.Status != "waiting" && command == "confirm" && task.ImportDraft == "" && task.Draft == "" {
 		receipt.Status, receipt.Output = "complete", task.Output+"\n请回答上面的问题、说明修改要求，或回复“取消”；目前没有可直接确认的动作。"
 		return nil
 	}

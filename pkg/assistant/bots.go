@@ -339,6 +339,8 @@ func (e *Engine) wecom(c *gin.Context) {
 	wecomReply(c, conf, gin.H{"msgtype": "stream", "stream": gin.H{"id": task.Id, "finish": finish, "content": content}})
 }
 
+const inactiveBinding = "账号或机器人绑定已停用，请在网页核对。"
+
 func (e *Engine) wecomStream(receipt *models.AssistantTask) (string, bool, error) {
 	if receipt.Uid > 0 {
 		user, err := services.Users.GetUserById(core.NewNullContext(), receipt.Uid)
@@ -350,8 +352,8 @@ func (e *Engine) wecomStream(receipt *models.AssistantTask) (string, bool, error
 		if err != nil {
 			return "", false, err
 		}
-		if user.Disabled || user.Deleted || !found {
-			return "账号或机器人绑定已停用，请在网页核对。", true, nil
+		if user.Disabled || user.Deleted || !found || binding.Created > receipt.Created/1000 {
+			return inactiveBinding, true, nil
 		}
 	}
 	task := receipt
@@ -368,11 +370,15 @@ func (e *Engine) wecomStream(receipt *models.AssistantTask) (string, bool, error
 	if task.Status == "pending" || task.Status == "running" || task.Status == "queued" {
 		// ponytail: passive streams expire after six minutes. No credential-bearing response_url is stored.
 		// Finish before that limit; unusually long work remains visible in the web execution log.
-		if time.Since(time.UnixMilli(receipt.Created)) > 330*time.Second {
+		elapsed := time.Since(time.UnixMilli(receipt.Created))
+		if !isWecomSocketTask(receipt) && elapsed > 330*time.Second {
 			return "任务仍在处理，请在网页 AI 助手的执行记录查看最终结果，不要重复提交。", true, nil
 		}
 		if task.Status == "queued" {
 			return "补充已收到，上一项完成后会接着处理。", false, nil
+		}
+		if elapsed >= 8*time.Second {
+			return progressText(task, elapsed), false, nil
 		}
 		return "已收到，正在处理，请稍候…", false, nil
 	}
@@ -509,6 +515,9 @@ func (e *Engine) receiveMedia(channel, tenant, sender, event, text, requestID st
 	// Sender routing stays outside the model conversation.
 	task := models.AssistantTask{Id: randomID(), EventKey: key, Uid: userID, Channel: channel, Actor: actor, Session: actor, Timezone: timezone, Input: text, Output: output, Status: status, Created: now, Updated: now, ReplyPending: socket || (channel == "feishu" && output != "")}
 	task.Auth = jsonString(route)
+	if socket {
+		task.ReplyState = "queued"
+	}
 	if status == "pending" && len(files) > 0 {
 		task.Media, err = e.seal(jsonString(files))
 		if err != nil {

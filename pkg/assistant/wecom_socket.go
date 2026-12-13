@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 
@@ -20,15 +21,33 @@ var errWecomConnectionReplaced = errors.New("连接被其他客户端替换，�
 var errWecomAuthentication = errors.New("长连接认证失败，请检查 BotID 和 Secret 后重新保存配置")
 
 type wecomConnectionState struct {
-	State   string `json:"state"`
-	Message string `json:"message"`
-	Updated int64  `json:"updated"`
+	State                 string `json:"state"`
+	Message               string `json:"message"`
+	Updated               int64  `json:"updated"`
+	Heartbeat             int64  `json:"heartbeat"`
+	LastReceived          int64  `json:"lastReceived"`
+	LastReply             int64  `json:"lastReply"`
+	Disconnected          int64  `json:"disconnected"`
+	LastError             string `json:"lastError"`
+	Reconnects            int    `json:"reconnects"`
+	downSince, lastNotice int64
 }
 
 func (e *Engine) setWecomConnection(state, message string) {
 	e.wecomMu.Lock()
 	defer e.wecomMu.Unlock()
-	e.wecomState = wecomConnectionState{State: state, Message: message, Updated: time.Now().Unix()}
+	s := &e.wecomState
+	s.State, s.Message, s.Updated = state, message, time.Now().Unix()
+	if state == "disabled" {
+		s.downSince = 0
+	}
+	if state == "error" || state == "reconnecting" {
+		if s.downSince == 0 {
+			s.downSince, s.Disconnected = s.Updated, s.Updated
+		}
+		s.LastError = message
+		log.Printf("assistant wecom state=%s reason=%s", state, message)
+	}
 }
 
 func (e *Engine) wecomConnection(conf Config) wecomConnectionState {
@@ -125,7 +144,14 @@ func (e *Engine) wecomLoop(ctx context.Context) {
 			backoff = 5 * time.Second
 			continue
 		}
-		e.setWecomConnection("reconnecting", "连接中断，正在自动重连；任务不会重复执行")
+		reason := "网络连接中断"
+		if err != nil && strings.HasPrefix(err.Error(), "企微心跳") {
+			reason = err.Error()
+		}
+		e.setWecomConnection("reconnecting", reason+"，正在自动重连")
+		if time.Since(time.Unix(e.wecomConnection(conf).Heartbeat, 0)) < 55*time.Second {
+			backoff = 5 * time.Second
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -167,7 +193,7 @@ func (e *Engine) serveWecomSocket(ctx context.Context, conf Config, conn *websoc
 	if answer.Headers.RequestID != subscription || answer.ErrorCode == nil || *answer.ErrorCode != 0 {
 		return errWecomAuthentication
 	}
-	e.setWecomConnection("connected", "已连接企微，等待消息")
+	e.wecomConnected(conf)
 	frames := make(chan wecomFrame, 16)
 	readErrors := make(chan error, 1)
 	readCtx, stopRead := context.WithCancel(ctx)
@@ -192,11 +218,22 @@ func (e *Engine) serveWecomSocket(ctx context.Context, conf Config, conn *websoc
 			}
 		}
 	}()
-	ticker := time.NewTicker(2 * time.Second)
+	ticker := time.NewTicker(time.Second)
 	heartbeat := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
 	defer heartbeat.Stop()
 	sent := map[string]wecomSentReply{}
+	defer func() {
+		for _, reply := range sent {
+			if reply.Finish && !reply.Acknowledged {
+				// Give the original stream one reconnect, then use private delivery.
+				n, err := e.db().NewSession(core.NewNullContext()).Where("id=? AND reply_pending=? AND reply_state=?", reply.TaskID, true, "queued").Cols("reply_state").Update(&models.AssistantTask{ReplyState: "reconnect"})
+				if err == nil && n == 0 {
+					_ = e.retryWecom(reply.TaskID, "企微连接中断，尚未收到回执", false)
+				}
+			}
+		}
+	}()
 	var upload wecomUpload
 	pingID := ""
 	pingAt := time.Time{}
@@ -217,44 +254,42 @@ func (e *Engine) serveWecomSocket(ctx context.Context, conf Config, conn *websoc
 				return err
 			}
 		case frame := <-frames:
-			if frame.Cmd == "" && frame.ErrorCode != nil {
+			if frame.ErrorCode != nil && frame.Cmd != "aibot_msg_callback" && frame.Cmd != "aibot_event_callback" {
 				if upload.file != nil && frame.Headers.RequestID == upload.request {
 					if err := e.advanceUpload(conn, &upload, frame); err != nil {
-						upload.task.ReplyAttempts++
-						if _, err = e.db().NewSession(core.NewNullContext()).ID(upload.task.Id).Cols("reply_attempts").Update(&upload.task); err != nil {
+						upload.task.FileAttempts++
+						if _, err = e.db().NewSession(core.NewNullContext()).ID(upload.task.Id).Cols("file_attempts").Update(&upload.task); err != nil {
 							return err
 						}
 						upload = wecomUpload{}
 					}
 					continue
 				}
-				if frame.Headers.RequestID == pingID {
+				if pingID != "" && frame.Headers.RequestID == pingID {
 					if *frame.ErrorCode != 0 {
 						return errors.New("企微心跳失败")
 					}
 					pingID = ""
+					e.wecomMu.Lock()
+					e.wecomState.Heartbeat = time.Now().Unix()
+					e.wecomMu.Unlock()
 					continue
 				}
 				if reply, ok := sent[frame.Headers.RequestID]; ok {
+					if reply.Acknowledged {
+						continue
+					}
 					if *frame.ErrorCode != 0 {
-						var task models.AssistantTask
-						found, err := e.db().NewSession(core.NewNullContext()).ID(reply.TaskID).Get(&task)
-						if err != nil {
+						delete(sent, frame.Headers.RequestID)
+						if err := e.retryWecom(reply.TaskID, fmt.Sprintf("企微未接受回复（%d）", *frame.ErrorCode), *frame.ErrorCode == 45009); err != nil {
 							return err
 						}
-						if found {
-							task.ReplyAttempts++
-							task.ReplyPending = task.ReplyAttempts < 5
-							if _, err = e.db().NewSession(core.NewNullContext()).ID(task.Id).Cols("reply_attempts", "reply_pending").Update(&task); err != nil {
-								return err
-							}
-						}
-						return fmt.Errorf("企微回复失败：%d", *frame.ErrorCode)
+						continue
 					}
 					reply.Acknowledged = true
 					sent[frame.Headers.RequestID] = reply
 					if reply.Finish {
-						if _, err := e.db().NewSession(core.NewNullContext()).ID(reply.TaskID).Cols("reply_pending").Update(&models.AssistantTask{ReplyPending: false}); err != nil {
+						if err := e.finishWecom(reply.TaskID, "sent", ""); err != nil {
 							return err
 						}
 						delete(sent, frame.Headers.RequestID)
@@ -263,7 +298,11 @@ func (e *Engine) serveWecomSocket(ctx context.Context, conf Config, conn *websoc
 				continue
 			}
 			if err := e.receiveWecomFrame(conf, conn, frame); err != nil {
-				return err
+				if errors.Is(err, errWecomConnectionReplaced) {
+					return err
+				}
+				log.Printf("assistant wecom event=%s stage=receive failed=%T", hash(frame.Headers.RequestID)[:12], err)
+				continue
 			}
 		case <-ticker.C:
 			current, err := e.loadConfig()
@@ -278,7 +317,7 @@ func (e *Engine) serveWecomSocket(ctx context.Context, conf Config, conn *websoc
 			}
 		}
 		if upload.file != nil && time.Since(upload.sent) > 20*time.Second {
-			if _, err := e.db().NewSession(core.NewNullContext()).ID(upload.task.Id).Cols("reply_attempts").Update(&models.AssistantTask{ReplyAttempts: 3}); err != nil {
+			if _, err := e.db().NewSession(core.NewNullContext()).ID(upload.task.Id).Cols("file_attempts").Update(&models.AssistantTask{FileAttempts: 3}); err != nil {
 				return err
 			}
 			upload = wecomUpload{}
@@ -319,6 +358,7 @@ func (e *Engine) receiveWecomFrame(conf Config, conn *websocket.Conn, frame weco
 		return errWecomConnectionReplaced
 	}
 	if len(msg.Compat) != 0 && string(msg.Compat) != "null" {
+		log.Printf("assistant wecom event=%s stage=ignored reason=compat", hash(frame.Headers.RequestID)[:12])
 		return nil
 	}
 	if msg.ID == "" || len(msg.ID) > 256 || msg.From.UserID == "" || len(msg.From.UserID) > 128 {
@@ -326,51 +366,93 @@ func (e *Engine) receiveWecomFrame(conf Config, conn *websocket.Conn, frame weco
 	}
 	if frame.Cmd == "aibot_event_callback" {
 		if msg.Event.Type == "enter_chat" && (msg.ChatType == "" || msg.ChatType == "single") {
-			return sendWecomFrame(conn, "aibot_respond_welcome_msg", frame.Headers.RequestID, map[string]any{"msgtype": "text", "text": map[string]string{"content": "你好，我是记账助手。请先在网页 AI 助手生成企微绑定码并发给我；绑定后可以查询、记账和管理数据。"}})
+			return sendWecomFrame(conn, "aibot_respond_welcome_msg", frame.Headers.RequestID, map[string]any{"msgtype": "text", "text": map[string]string{"content": "你好，我是你的 AI 管家。可以直接提问、查账、发票据，或发“？”查看进度。首次使用请把网页 AI 助手生成的企微绑定码发给我。"}})
 		}
 		return nil
 	}
 	if msg.ChatType != "single" {
+		log.Printf("assistant wecom event=%s stage=ignored reason=not_private", hash(frame.Headers.RequestID)[:12])
 		return nil
 	}
 	text, files := wecomContent(frame.Body)
-	_, err := e.receiveMedia("wecom", wecomTenant(conf, msg.BotID), msg.From.UserID, msg.ID, text, frame.Headers.RequestID, files)
-	return err
+	event := hash(frame.Headers.RequestID)[:12]
+	log.Printf("assistant wecom event=%s stage=received", event)
+	task, err := e.receiveMedia("wecom", wecomTenant(conf, msg.BotID), msg.From.UserID, msg.ID, text, frame.Headers.RequestID, files)
+	if err != nil {
+		log.Printf("assistant wecom event=%s stage=inbox failed=%T", event, err)
+		return sendWecomFrame(conn, "aibot_respond_msg", frame.Headers.RequestID, map[string]any{"msgtype": "stream", "stream": map[string]any{"id": randomID(), "finish": true, "content": "我收到了消息，但暂时无法核对进度。请稍后发“？”查询，先别重复提交。"}})
+	}
+	log.Printf("assistant wecom event=%s task=%s stage=stored", event, task.Id)
+	e.wecomMu.Lock()
+	e.wecomState.LastReceived = time.Now().Unix()
+	e.wecomMu.Unlock()
+	return nil
 }
 
 func (e *Engine) pushWecomReplies(conf Config, conn *websocket.Conn, sent map[string]wecomSentReply, upload *wecomUpload) error {
 	var tasks []models.AssistantTask
-	if err := e.db().NewSession(core.NewNullContext()).Where("channel = ? AND reply_pending = ?", "wecom", true).OrderBy("created ASC").Limit(32).Find(&tasks); err != nil {
+	if err := e.db().NewSession(core.NewNullContext()).Where("channel=? AND reply_pending=? AND (next_reply IS NULL OR next_reply<=?)", "wecom", true, time.Now().UnixMilli()).OrderBy("created ASC").Limit(128).Find(&tasks); err != nil {
 		return err
 	}
-	active := map[string]bool{}
+	hasTimeout := false
+	for id, prev := range sent {
+		if prev.Acknowledged && time.Since(prev.Sent) > 10*time.Minute {
+			delete(sent, id)
+		}
+		if !prev.Acknowledged && time.Since(prev.Sent) > 15*time.Second {
+			delete(sent, id)
+			hasTimeout = true
+			if err := e.retryWecom(prev.TaskID, "等待企微回执超时", false); err != nil {
+				return err
+			}
+		}
+	}
+	if hasTimeout {
+		return nil
+	}
 	for _, task := range tasks {
 		var route map[string]string
-		if json.Unmarshal([]byte(task.Auth), &route) != nil {
-			return errors.New("企微回复路由无效")
-		}
-		if route["tenant"] != wecomTenant(conf, conf.WecomBotID) || route["req_id"] == "" || time.Since(time.UnixMilli(task.Created)) >= 24*time.Hour {
-			if _, err := e.db().NewSession(core.NewNullContext()).ID(task.Id).Cols("reply_pending").Update(&models.AssistantTask{ReplyPending: false}); err != nil {
+		if json.Unmarshal([]byte(task.Auth), &route) != nil || route["tenant"] != wecomTenant(conf, conf.WecomBotID) || route["req_id"] == "" || route["sender"] == "" || task.Actor != hash("wecom:"+route["tenant"]+":"+route["sender"]) || time.Since(time.UnixMilli(task.Created)) >= 24*time.Hour {
+			if err := e.finishWecom(task.Id, "expired", "回复已过期或机器人已变更"); err != nil {
 				return err
 			}
 			continue
 		}
 		reqID := route["req_id"]
-		active[reqID] = true
+		push := task.ReplyState == "push" || task.ReplyState == "retry" || time.Since(time.UnixMilli(task.Created)) >= 9*time.Minute
+		if push && task.Uid == 0 {
+			if err := e.finishWecom(task.Id, "expired", "未绑定私聊不能主动补发"); err != nil {
+				return err
+			}
+			continue
+		}
+		if push {
+			reqID = "push-" + task.Id + "-" + fmt.Sprint(task.ReplyAttempts)
+		}
+		if previous, ok := sent[route["req_id"]]; ok && !previous.Acknowledged {
+			continue
+		}
+		if previous, ok := sent[reqID]; ok && !previous.Acknowledged {
+			continue
+		}
 		content, finish, err := e.wecomStream(&task)
 		if err != nil {
-			return err
+			if err := e.retryWecom(task.Id, "暂时无法读取结果", false); err != nil {
+				return err
+			}
+			continue
 		}
-		if previous, ok := sent[reqID]; ok {
-			if !previous.Acknowledged {
-				if time.Since(previous.Sent) > 15*time.Second {
-					return errors.New("企微回复确认超时")
-				}
-				continue
+		if content == inactiveBinding {
+			if err := e.finishWecom(task.Id, "expired", "绑定已经失效"); err != nil {
+				return err
 			}
-			if previous.Content == content && previous.Finish == finish {
-				continue
-			}
+			continue
+		}
+		if push && !finish {
+			continue
+		}
+		if previous, ok := sent[reqID]; ok && previous.Content == content && previous.Finish == finish {
+			continue
 		}
 		if finish {
 			if upload.task.Id == task.Id {
@@ -378,13 +460,14 @@ func (e *Engine) pushWecomReplies(conf Config, conn *websocket.Conn, sent map[st
 			}
 			file, err := e.pendingExport(&task)
 			if err != nil {
-				return err
+				content = "我暂时无法发送附件。请在网页执行记录中查看结果。"
+				file = nil
 			}
 			if file != nil {
 				if upload.file != nil {
 					continue
 				}
-				if task.ReplyAttempts >= 3 {
+				if task.FileAttempts >= 3 {
 					content = "已生成文件，企微尚未确认接收。可在网页助手的执行记录中下载。"
 				} else {
 					*upload = wecomUpload{task: task, file: file, sender: route["sender"]}
@@ -396,15 +479,22 @@ func (e *Engine) pushWecomReplies(conf Config, conn *websocket.Conn, sent map[st
 			}
 		}
 		body := map[string]any{"msgtype": "stream", "stream": map[string]any{"id": task.Id, "finish": finish, "content": content}}
-		if err := sendWecomFrame(conn, "aibot_respond_msg", reqID, body); err != nil {
+		cmd := "aibot_respond_msg"
+		if push {
+			if len(content) > 4000 {
+				content = shortenReply(content, 3860) + "\n全文请在网页助手的执行记录中查看。"
+			}
+			cmd = "aibot_send_msg"
+			body = map[string]any{"chatid": route["sender"], "chat_type": 1, "msgtype": "markdown", "markdown": map[string]string{"content": shortenReply(content, 4000)}}
+		}
+		if !e.wecomBudget(task.Actor, finish) {
+			continue
+		}
+		if err := sendWecomFrame(conn, cmd, reqID, body); err != nil {
 			return err
 		}
+		log.Printf("assistant wecom task=%s stage=send final=%t push=%t", task.Id, finish, push)
 		sent[reqID] = wecomSentReply{TaskID: task.Id, Content: content, Finish: finish, Sent: time.Now()}
-	}
-	for reqID := range sent {
-		if !active[reqID] {
-			delete(sent, reqID)
-		}
 	}
 	return nil
 }

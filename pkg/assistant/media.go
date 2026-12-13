@@ -29,7 +29,7 @@ type mediaRef struct {
 func wecomContent(body []byte) (string, []mediaRef) {
 	type item struct {
 		Type        string `json:"msgtype"`
-		Text        struct{ Content string }
+		Text, Voice struct{ Content string }
 		Image, File mediaRef
 	}
 	var msg struct {
@@ -51,6 +51,11 @@ func wecomContent(body []byte) (string, []mediaRef) {
 		switch part.Type {
 		case "text":
 			parts = append(parts, part.Text.Content)
+		case "voice":
+			if strings.TrimSpace(part.Voice.Content) == "" {
+				return "[暂不支持]", nil
+			}
+			parts = append(parts, part.Voice.Content)
 		case "image", "file":
 			ref := part.Image
 			if part.Type == "file" {
@@ -310,7 +315,7 @@ func (e *Engine) advanceUpload(conn *websocket.Conn, u *wecomUpload, frame wecom
 		} else {
 			cleanup()
 		}
-		return u.send(conn, "aibot_send_msg", map[string]any{"chatid": u.sender, "msgtype": "file", "file": map[string]string{"media_id": body.MediaID}})
+		return u.send(conn, "aibot_send_msg", map[string]any{"chatid": u.sender, "chat_type": 1, "msgtype": "file", "file": map[string]string{"media_id": body.MediaID}})
 	case "aibot_send_msg":
 		if err := e.markDelivered(u.file.ID); err != nil {
 			return err

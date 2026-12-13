@@ -51,6 +51,7 @@ func (e *Engine) Register(authenticated *gin.RouterGroup) {
 	r.POST("/messages.json", e.enqueueWeb)
 	r.GET("/tasks.json", e.listTasks)
 	r.POST("/confirm.json", e.confirmWeb)
+	r.POST("/resend.json", e.resend)
 	r.POST("/binding.json", e.newBindingCode)
 	r.POST("/unbind.json", e.unbind)
 	r.GET("/files/:id", e.download)
@@ -73,7 +74,27 @@ func (e *Engine) status(c *gin.Context) {
 		fail(c, 500, "绑定读取失败")
 		return
 	}
-	ok(c, gin.H{"enabled": conf.Enabled, "admin": isAdmin(uid(c)), "uid": strconv.FormatInt(uid(c), 10), "bindings": bindings, "feishuEnabled": conf.FeishuEnabled, "wecomEnabled": conf.WecomEnabled, "wecomConnection": e.wecomConnection(conf), "actionCount": len(e.availableActions()), "adminDirectWrite": conf.AdminDirectWrite && isAdmin(uid(c))})
+	var metrics map[string]int64
+	if isAdmin(uid(c)) && conf.wecomSocket() {
+		now := time.Now().In(time.FixedZone("UTC+8", 8*3600))
+		start := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()).UnixMilli()
+		metrics = map[string]int64{}
+		for name, condition := range map[string]string{
+			"received":   "created >= " + strconv.FormatInt(start, 10) + " AND input <> '[连接恢复]'",
+			"sent":       "reply_at >= " + strconv.FormatInt(start, 10),
+			"pending":    "reply_pending AND reply_state IN ('queued','retry','push','reconnect')",
+			"failed":     "reply_state='failed'",
+			"processing": "status IN ('pending','queued','running')",
+		} {
+			count, err := e.db().NewSession(core.NewNullContext()).Where("uid=? AND channel=? AND ("+condition+")", uid(c), "wecom").Count(new(models.AssistantTask))
+			if err != nil {
+				fail(c, 500, "无法读取企微消息统计")
+				return
+			}
+			metrics[name] = count
+		}
+	}
+	ok(c, gin.H{"wecomStats": metrics, "enabled": conf.Enabled, "admin": isAdmin(uid(c)), "uid": strconv.FormatInt(uid(c), 10), "bindings": bindings, "feishuEnabled": conf.FeishuEnabled, "wecomEnabled": conf.WecomEnabled, "wecomConnection": e.wecomConnection(conf), "actionCount": len(e.availableActions()), "adminDirectWrite": conf.AdminDirectWrite && isAdmin(uid(c))})
 }
 
 func maskConfig(c Config) Config {
@@ -313,7 +334,15 @@ func (e *Engine) listTasks(c *gin.Context) {
 			}
 			ops[i].Result = safeToolResult(ops[i].Result)
 		}
-		items = append(items, gin.H{"task": task, "operations": ops})
+		var draft string
+		if task.Draft != "" && task.Status == "blocked" {
+			data, err := e.open(task.Draft)
+			var d dialogDraft
+			if err == nil && json.Unmarshal([]byte(data), &d) == nil {
+				draft = shortenReply(d.Input, 500)
+			}
+		}
+		items = append(items, gin.H{"task": task, "draft": draft, "operations": ops})
 	}
 	ok(c, items)
 }
