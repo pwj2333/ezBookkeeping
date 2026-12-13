@@ -333,7 +333,7 @@ func TestPreviewCorrectConfirmAndDeduplicate(t *testing.T) {
 		var payload map[string]any
 		require.NoError(t, json.NewDecoder(r.Body).Decode(&payload))
 		require.Nil(t, payload["tools"])
-		_ = json.NewEncoder(w).Encode(gin.H{"choices": []any{gin.H{"message": message{Role: "assistant", Content: `[{"row":0,"Account":"现金"}]`}}}})
+		_ = json.NewEncoder(w).Encode(gin.H{"choices": []any{gin.H{"message": message{Role: "assistant", Content: `[{"row":0,"Account":"现金","Type":"支出","Amount":35.21}]`}}}})
 	}))
 	defer model.Close()
 	conf.AllowPrivateURL, conf.BaseURL, conf.Model = true, model.URL, "test"
@@ -358,6 +358,7 @@ func TestPreviewCorrectConfirmAndDeduplicate(t *testing.T) {
 		if i == 0 || i == 1 || i == 4 {
 			require.Equal(t, "blocked", task.Status, task.Output)
 			require.Contains(t, task.Output, "确认导入")
+			require.Contains(t, task.Output, "疑似重复 1 笔")
 		}
 		if i == 1 {
 			require.Contains(t, task.Output, "现金")
@@ -401,15 +402,37 @@ func TestBotMediaAndVision(t *testing.T) {
 	plain, err := decryptMedia(data, base64.RawStdEncoding.EncodeToString(key))
 	require.NoError(t, err)
 	require.Equal(t, "file", string(plain))
+	responses := make(chan string, 2)
+	responses <- "[]"
+	responses <- `{"transactions":[{"Amount":28.57,"Type":"3"}]}`
+	close(responses)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		require.Contains(t, string(body), "data:image/png;base64,")
 		require.Contains(t, string(body), `"model":"vision"`)
 		require.NotContains(t, string(body), "28.57")
-		_ = json.NewEncoder(w).Encode(gin.H{"choices": []any{gin.H{"message": message{Role: "assistant", Content: "28.57"}}}})
+		require.NotContains(t, string(body), `"tools"`)
+		_ = json.NewEncoder(w).Encode(gin.H{"choices": []any{gin.H{"message": message{Role: "assistant", Content: <-responses}}}})
 	}))
 	defer server.Close()
 	require.NoError(t, testVision(context.Background(), Config{Model: "chat", VisionModel: "vision", BaseURL: server.URL, AllowPrivateURL: true, Timeout: 5}))
+}
+
+func TestReceiptPreviewNeedsDetails(t *testing.T) {
+	setup(t)
+	rows := receiptRows("```json\n" + `{"日期":"2025-07-18","type":"支出","amount":35.20,"Account":null,"Skip":true,"Committed":true,"Offset":30,"TagIDs":["12"]}` + "\n```")
+	require.Equal(t, []billRow{{Type: 3, Date: "2025-07-18", Amount: "35.20"}}, rows)
+	for _, invalid := range []string{`[]`, `[null]`, `[{"Amount":"23"},{}]`, `{"Amount":{"value":1}}`, `[{"Amount":12`} {
+		require.Empty(t, receiptRows(invalid))
+	}
+	_, err := billAmount(".")
+	require.Error(t, err)
+	p, preview, err := planBill(&models.AssistantTask{Uid: 1, Timezone: "Asia/Shanghai"}, &importDraft{Rows: rows}, 0)
+	require.NoError(t, err)
+	require.Nil(t, p)
+	require.Contains(t, preview, "待补充 1 笔")
+	require.Contains(t, preview, "这笔记到哪个分类")
+	require.NotContains(t, preview, "跳过")
 }
 
 func TestPartialImportResumesAtUncommittedRow(t *testing.T) {

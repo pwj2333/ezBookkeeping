@@ -40,7 +40,7 @@ func categoryKey(t models.TransactionType, name string) string {
 
 func billAmount(s string) (int64, error) {
 	s = strings.TrimSpace(s)
-	if len(s) == 0 || len(s) > 18 {
+	if len(s) == 0 || len(s) > 18 || strings.TrimLeft(s, "+-") == "." {
 		return 0, errBillFormat
 	}
 	amount, err := utils.ParseAmount(s)
@@ -121,7 +121,7 @@ func planBill(task *models.AssistantTask, d *importDraft, page int) (*importPlan
 	seen := map[string]bool{}
 	totals := map[string]int64{}
 	var detail []string
-	ignored := 0
+	ignored, pending, duplicates := 0, 0, 0
 	issue := ""
 	for i := range d.Rows {
 		row := &d.Rows[i]
@@ -219,6 +219,8 @@ func planBill(task *models.AssistantTask, d *importDraft, page int) (*importPlan
 			line += " · " + shortenReply(strings.Join(strings.Fields(row.Comment), " "), 60)
 		}
 		if problem != "" {
+			pending++
+			line += "（待补充）"
 			if issue == "" {
 				issue = fmt.Sprintf("第 %d 行，%s", i+1, problem)
 			}
@@ -234,6 +236,7 @@ func planBill(task *models.AssistantTask, d *importDraft, page int) (*importPlan
 				duplicate = count > 0
 			}
 			if duplicate {
+				duplicates++
 				line += "（疑似重复，跳过）"
 			} else {
 				if entry.CategoryId == 0 && row.Type != 1 {
@@ -259,7 +262,17 @@ func planBill(task *models.AssistantTask, d *importDraft, page int) (*importPlan
 		summary = append(summary, "补建分类 "+key[2:])
 	}
 	sort.Strings(summary)
-	text := fmt.Sprintf("导入预览 · 共 %d 行，预计导入 %d 笔，跳过 %d 笔（含手动忽略 %d 笔）\n", len(d.Rows), len(p.Items), len(d.Rows)-len(p.Items), ignored) + strings.Join(summary, "，") + "\n" + strings.Join(detail, "\n")
+	text := fmt.Sprintf("导入预览 · 共 %d 行，预计导入 %d 笔", len(d.Rows), len(p.Items))
+	if d.Done > 0 {
+		text += fmt.Sprintf("，已导入 %d 笔", d.Done)
+	}
+	if pending > 0 {
+		text += fmt.Sprintf("，待补充 %d 笔", pending)
+	}
+	if ignored+duplicates > 0 {
+		text += fmt.Sprintf("，跳过 %d 笔（疑似重复 %d 笔，手动忽略 %d 笔）", ignored+duplicates, duplicates, ignored)
+	}
+	text += "\n" + strings.Join(summary, "，") + "\n" + strings.Join(detail, "\n")
 	if len(d.Rows) > 6 {
 		text += fmt.Sprintf("\n第 %d/%d 页，可回复“第2页”查看明细。", page+1, (len(d.Rows)+5)/6)
 	}
@@ -388,7 +401,8 @@ func (e *Engine) processImport(ctx context.Context, c Config, task *models.Assis
 			return
 		}
 		for _, ref := range refs {
-			if ref.FileID == "" {
+			temporary := ref.FileID == ""
+			if temporary {
 				data, name, err := downloadMedia(ctx, c, task.Channel, ref)
 				if err != nil {
 					d.Rows = nil
@@ -404,6 +418,11 @@ func (e *Engine) processImport(ctx context.Context, c Config, task *models.Assis
 				ref.FileID = file.Id
 			}
 			rows, err := e.parseBill(ctx, c, task, token, ref.FileID)
+			if temporary {
+				// The encrypted draft holds the parsed data. Release bot uploads so
+				// repeated previews never exhaust the user's three web upload slots.
+				_, _ = e.db().NewSession(core.NewNullContext()).Where("id = ? AND uid = ?", ref.FileID, task.Uid).Delete(new(models.AssistantAttachment))
+			}
 			if err != nil {
 				d.Rows = nil
 				save("failed", err.Error())
