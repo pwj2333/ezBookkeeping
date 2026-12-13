@@ -76,40 +76,46 @@ func (e *Engine) uploadAttachment(c *gin.Context) {
 		fail(c, 400, "附件读取失败或超出大小限制")
 		return
 	}
-	name := path.Base(strings.ReplaceAll(file.Filename, "\\", "/"))
-	if name == "." || len(name) > 255 || strings.ContainsAny(name, "\r\n\x00") {
-		fail(c, 400, "附件名称无效")
+	fileRow, err := e.storeAttachment(uid(c), file.Filename, body)
+	if err != nil {
+		fail(c, 400, err.Error())
 		return
+	}
+	ok(c, fileRow)
+}
+
+func (e *Engine) storeAttachment(userID int64, filename string, body []byte) (*models.AssistantAttachment, error) {
+	if len(body) == 0 || len(body) > 5<<20 {
+		return nil, errors.New("请选择 1 字节至 5 MiB 的附件")
+	}
+	name := path.Base(strings.ReplaceAll(filename, "\\", "/"))
+	if name == "." || len(name) > 255 || strings.ContainsAny(name, "\r\n\x00") {
+		return nil, errors.New("附件名称无效")
 	}
 	e.inboxMu.Lock()
 	defer e.inboxMu.Unlock()
 	// ponytail: at most three 5 MiB encrypted uploads per user. Expired uploads are
 	// removed on the next upload; use object storage if larger files become necessary.
-	_, err = e.db().NewSession(core.NewNullContext()).Where("expires < ?", time.Now().Unix()).Delete(new(models.AssistantAttachment))
+	_, err := e.db().NewSession(core.NewNullContext()).Where("expires < ?", time.Now().Unix()).Delete(new(models.AssistantAttachment))
 	if err != nil {
-		fail(c, 500, "清理过期附件失败")
-		return
+		return nil, errors.New("清理过期附件失败")
 	}
-	count, err := e.db().NewSession(core.NewNullContext()).Where("uid = ?", uid(c)).Count(new(models.AssistantAttachment))
+	count, err := e.db().NewSession(core.NewNullContext()).Where("uid = ?", userID).Count(new(models.AssistantAttachment))
 	if err != nil {
-		fail(c, 500, "读取附件失败")
-		return
+		return nil, errors.New("读取附件失败")
 	}
 	if count >= 3 {
-		fail(c, 400, "最多保留三个临时附件，请先删除不需要的附件")
-		return
+		return nil, errors.New("最多保留三个临时附件，请先删除不需要的附件")
 	}
 	sealed, err := e.seal(base64.StdEncoding.EncodeToString(body))
 	if err != nil {
-		fail(c, 500, "附件加密失败")
-		return
+		return nil, errors.New("附件加密失败")
 	}
-	fileRow := models.AssistantAttachment{Id: randomID(), Uid: uid(c), Name: name, Encrypted: sealed, Expires: time.Now().Add(24 * time.Hour).Unix()}
+	fileRow := models.AssistantAttachment{Id: randomID(), Uid: userID, Name: name, Encrypted: sealed, Expires: time.Now().Add(24 * time.Hour).Unix()}
 	if _, err = e.db().NewSession(core.NewNullContext()).Insert(&fileRow); err != nil {
-		fail(c, 500, "保存附件失败")
-		return
+		return nil, errors.New("保存附件失败")
 	}
-	ok(c, fileRow)
+	return &fileRow, nil
 }
 
 func (e *Engine) listAttachments(c *gin.Context) {
@@ -145,6 +151,14 @@ func (e *Engine) attachmentBody(userID int64, field string, args []byte) ([]byte
 	if json.Unmarshal(values["fileId"], &fileID) != nil {
 		return nil, "", errors.New("请先在网页 AI 助手上传附件并提供附件ID")
 	}
+	data, name, err := e.readAttachment(userID, fileID)
+	if err != nil {
+		return nil, "", err
+	}
+	return multipartBody(field, name, data, values)
+}
+
+func (e *Engine) readAttachment(userID int64, fileID string) ([]byte, string, error) {
 	var file models.AssistantAttachment
 	found, err := e.db().NewSession(core.NewNullContext()).Where("id = ? AND uid = ? AND expires > ?", fileID, userID, time.Now().Unix()).Get(&file)
 	if err != nil || !found {
@@ -155,12 +169,12 @@ func (e *Engine) attachmentBody(userID int64, field string, args []byte) ([]byte
 		return nil, "", err
 	}
 	data, err := base64.StdEncoding.DecodeString(sealed)
-	if err != nil {
-		return nil, "", err
-	}
+	return data, file.Name, err
+}
+func multipartBody(field, name string, data []byte, values map[string]json.RawMessage) ([]byte, string, error) {
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
-	part, err := writer.CreateFormFile(field, file.Name)
+	part, err := writer.CreateFormFile(field, name)
 	if err != nil {
 		return nil, "", err
 	}

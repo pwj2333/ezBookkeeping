@@ -56,6 +56,9 @@ type AssistantTask struct {
 	Auth           string `xorm:"TEXT" json:"-"`
 	FollowTaskId   string `xorm:"VARCHAR(64)" json:"-"`
 	RequireConfirm bool   `json:"-"`
+	Media          string `xorm:"MEDIUMTEXT" json:"-"`
+	ImportDraft    string `xorm:"MEDIUMTEXT" json:"-"`
+	ResumeFrom     string `xorm:"VARCHAR(64)" json:"-"`
 	Created        int64  `xorm:"INDEX" json:"created"`
 	Updated        int64  `json:"updated"`
 	ReplyPending   bool   `xorm:"INDEX" json:"-"`
@@ -72,6 +75,7 @@ type AssistantOperation struct {
 	Snapshot    string `xorm:"VARCHAR(64)" json:"-"`
 	Status      string `xorm:"VARCHAR(16)" json:"status"`
 	Result      string `xorm:"TEXT" json:"result"`
+	Delivered   bool   `json:"-"`
 	Expires     int64  `json:"expires"`
 	Created     int64  `json:"created"`
 }

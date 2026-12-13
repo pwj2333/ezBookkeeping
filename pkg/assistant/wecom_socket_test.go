@@ -47,6 +47,45 @@ func ackSocketFrame(t *testing.T, conn *websocket.Conn, frame wecomFrame, code i
 	require.NoError(t, websocket.JSON.Send(conn, response))
 }
 
+func TestWecomFileDeliveryAcknowledgements(t *testing.T) {
+	e, db, _ := setup(t)
+	conf := defaults()
+	conf.Enabled, conf.WecomEnabled, conf.WecomBotID, conf.WecomBotSecret = true, true, "bot", "test"
+	setConfig(t, e, conf)
+	tenant := wecomTenant(conf, "bot")
+	actor := hash("wecom:" + tenant + ":sender")
+	_, err := db.Insert(&models.AssistantBinding{Id: actor, Uid: 1, Channel: "wecom", Sender: "sender", Tenant: tenant, Timezone: "Asia/Shanghai"})
+	require.NoError(t, err)
+	task, err := e.receiveBot("wecom", tenant, "sender", "export", "导出流水", "req")
+	require.NoError(t, err)
+	op := models.AssistantOperation{Id: randomID(), Uid: 1, TaskId: task.Id, Name: "data_export", Status: "complete", Result: `{"fileName":"transactions.csv","fileBase64":"YSxiCg=="}`}
+	_, err = db.Insert(&op)
+	require.NoError(t, err)
+	require.NoError(t, e.saveTask(task, "complete", "文件已生成", nil))
+	conn, cancel, done := socketPeer(t, e, conf)
+	subscribeSocket(t, conn, conf)
+	for _, cmd := range []string{"aibot_upload_media_init", "aibot_upload_media_chunk", "aibot_upload_media_finish", "aibot_send_msg"} {
+		frame := readSocketFrame(t, conn)
+		require.Equal(t, cmd, frame.Cmd)
+		if cmd == "aibot_upload_media_chunk" {
+			require.Contains(t, string(frame.Body), "YSxiCg==")
+		}
+		if cmd == "aibot_send_msg" {
+			require.Contains(t, string(frame.Body), `"chatid":"sender"`)
+		}
+		code := 0
+		require.NoError(t, websocket.JSON.Send(conn, wecomFrame{Headers: frame.Headers, ErrorCode: &code, Body: json.RawMessage(`{"upload_id":"chunk","media_id":"file"}`)}))
+	}
+	reply := socketReply(t, conn, "req", true)
+	ackSocketFrame(t, conn, reply, 0)
+	var stored models.AssistantOperation
+	_, err = db.ID(op.Id).Get(&stored)
+	require.NoError(t, err)
+	require.True(t, stored.Delivered)
+	cancel()
+	<-done
+}
+
 func subscribeSocket(t *testing.T, conn *websocket.Conn, conf Config) {
 	t.Helper()
 	frame := readSocketFrame(t, conn)

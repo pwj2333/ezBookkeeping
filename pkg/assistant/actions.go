@@ -12,7 +12,9 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"reflect"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/invopop/jsonschema"
 	"github.com/mayswind/ezbookkeeping/pkg/core"
@@ -31,7 +33,7 @@ type action struct {
 var actions = []action{
 	{"accounts_list", "查询账户、币种及余额", "GET", "/accounts/list.json", models.AccountListRequest{}, false},
 	{"accounts_get", "查询单个账户详情", "GET", "/accounts/get.json", models.AccountGetRequest{}, false},
-	{"accounts_create", "创建账户；balance和creditCardLimit必须是最小货币单位的整数字符串，人民币141030.59元传14103059；须明确币种", "POST", "/accounts/add.json", models.AccountCreateRequest{}, true},
+	{"accounts_create", "创建账户，默认单账户、用户默认币种、系统图标和颜色。category 1现金 2银行 3信用卡 4虚拟 5负债 6应收 7投资 8储蓄 9定期。balance和creditCardLimit是最小货币单位整数字符串，余额自动生成期初流水，balanceTime为Unix秒", "POST", "/accounts/add.json", models.AccountCreateRequest{}, true},
 	{"accounts_modify", "修改账户；先查询原值；balance和creditCardLimit为最小货币单位的整数字符串", "POST", "/accounts/modify.json", models.AccountModifyRequest{}, false},
 	{"accounts_hide", "隐藏或显示账户", "POST", "/accounts/hide.json", models.AccountHideRequest{}, false},
 	{"accounts_reconcile", "设置账户对账截止时间", "POST", "/accounts/update/last_reconciled_time.json", models.AccountUpdateLastReconciledTimeRequest{}, false},
@@ -47,7 +49,7 @@ var actions = []action{
 	{"transactions_daily", "每日金额统计", "GET", "/transactions/amounts/daily.json", models.TransactionDailyAmountsRequest{}, false},
 	{"transactions_amounts", "区间金额汇总", "GET", "/transactions/amounts.json", models.TransactionAmountsRequest{}, false},
 	{"transactions_reconciliation", "对账单", "GET", "/transactions/reconciliation_statements.json", models.TransactionReconciliationStatementRequest{}, false},
-	{"transactions_create", "新增流水；type 2收入 3支出 4转账；金额为最小货币单位整数（CNY 12.34元=1234）；time Unix秒；必须先查账户及二级分类ID", "POST", "/transactions/add.json", models.TransactionCreateRequest{}, true},
+	{"transactions_create", "新增流水；type 2收入 3支出 4转账；金额为最小货币单位整数（CNY 12.34元=1234）；time Unix秒；管理员可直接传sourceAccountName、categoryName、destinationAccountName代替ID，系统按需建账", "POST", "/transactions/add.json", models.TransactionCreateRequest{}, true},
 	{"transactions_modify", "修改流水，先查询并保留未修改字段", "POST", "/transactions/modify.json", models.TransactionModifyRequest{}, false},
 	{"transactions_create_batch", "批量新增流水；金额为最小货币单位；须确认每条账户分类与日期", "POST", "/transactions/add_batch.json", models.TransactionCreateBatchRequest{}, false},
 	{"transactions_import", "导入已整理的结构化流水；最多100条，返回实际导入数量与完成状态", "POST", "/transactions/import.json", models.TransactionImportRequest{}, false},
@@ -60,7 +62,7 @@ var actions = []action{
 	{"transactions_move_all", "将账户的全部流水迁移至另一账户", "POST", "/transactions/move/all.json", models.TransactionMoveBetweenAccountsRequest{}, false},
 	{"categories_list", "查询收支转账分类；type 1收入 2支出 3转账", "GET", "/transaction/categories/list.json", models.TransactionCategoryListRequest{}, false},
 	{"categories_get", "查询分类详情", "GET", "/transaction/categories/get.json", models.TransactionCategoryGetRequest{}, false},
-	{"categories_create", "创建分类", "POST", "/transaction/categories/add.json", models.TransactionCategoryCreateRequest{}, true},
+	{"categories_create", "创建分类，type 1收入 2支出 3转账；先建一级分类，再以其ID作为parentId建二级分类，图标颜色可省略", "POST", "/transaction/categories/add.json", models.TransactionCategoryCreateRequest{}, true},
 	{"categories_create_batch", "批量创建一级及二级分类", "POST", "/transaction/categories/add_batch.json", models.TransactionCategoryCreateBatchRequest{}, false},
 	{"categories_modify", "修改分类", "POST", "/transaction/categories/modify.json", models.TransactionCategoryModifyRequest{}, false},
 	{"categories_hide", "隐藏或显示分类", "POST", "/transaction/categories/hide.json", models.TransactionCategoryHideRequest{}, false},
@@ -146,6 +148,21 @@ func findAction(name string) *action {
 	return nil
 }
 
+func (e *Engine) availableActions() map[string]*action {
+	routes := make(map[string]bool)
+	for _, r := range e.router.Routes() {
+		routes[r.Method+r.Path] = true
+	}
+	result := make(map[string]*action)
+	for i := range actions {
+		a := &actions[i]
+		if routes[a.Method+"/api/v1"+a.Path] {
+			result[a.Name] = a
+		}
+	}
+	return result
+}
+
 func (a action) schema() *jsonschema.Schema {
 	tag := "json"
 	if a.Method == "GET" {
@@ -173,7 +190,11 @@ func (a action) schema() *jsonschema.Schema {
 	for i := 0; i < t.NumField(); i++ {
 		f := t.Field(i)
 		if strings.Contains(","+f.Tag.Get("binding")+",", ",required,") {
-			s.Required = append(s.Required, strings.Split(f.Tag.Get(tag), ",")[0])
+			key := strings.Split(f.Tag.Get(tag), ",")[0]
+			if (a.Name == "accounts_create" && (key == "icon" || key == "color" || key == "type" || key == "currency")) || (a.Name == "categories_create" && key == "color") {
+				continue
+			}
+			s.Required = append(s.Required, key)
 		}
 	}
 	return s
@@ -188,6 +209,30 @@ func normalizeArguments(a *action, raw json.RawMessage, operationID string) ([]b
 		return nil, errors.New("动作参数须为 JSON 对象")
 	}
 	s := a.schema()
+	if a.Name == "transactions_list" && fields["count"] == nil {
+		fields["count"] = json.RawMessage("20")
+	}
+	if a.Name == "transactions_list" || a.Name == "transactions_count" {
+		for _, key := range []string{"min_time", "max_time"} {
+			value, _ := strconv.ParseInt(scalar(fields[key]), 10, 64)
+			if value >= 100000000 && value < 10000000000 {
+				if key == "min_time" {
+					value = utils.GetMinTransactionTimeFromUnixTime(value)
+				} else {
+					value = utils.GetMaxTransactionTimeFromUnixTime(value)
+				}
+				fields[key] = rawValue(value)
+			}
+		}
+	}
+	if a.Name == "transactions_create" && (fields["sourceAmount"] == nil || scalar(fields["sourceAmount"]) == "") {
+		return nil, errors.New("请核对交易金额")
+	}
+	if a.Method == "POST" {
+		if err := normalizeFields(fields, reflect.TypeOf(a.Input), 0); err != nil {
+			return nil, err
+		}
+	}
 	for key := range fields {
 		if _, ok := s.Properties.Get(key); !ok {
 			return nil, fmt.Errorf("未知参数 %s", key)
@@ -209,11 +254,6 @@ func normalizeArguments(a *action, raw json.RawMessage, operationID string) ([]b
 		}
 	}
 	if a.Method == "POST" {
-		if a.Name == "accounts_create" || a.Name == "accounts_modify" {
-			if err := normalizeAccountAmounts(fields); err != nil {
-				return nil, err
-			}
-		}
 		if _, ok := s.Properties.Get("clientSessionId"); ok {
 			fields["clientSessionId"], _ = json.Marshal(operationID)
 		}
@@ -222,49 +262,103 @@ func normalizeArguments(a *action, raw json.RawMessage, operationID string) ([]b
 		decoder := json.NewDecoder(bytes.NewReader(encoded))
 		decoder.DisallowUnknownFields()
 		if err := decoder.Decode(value); err != nil {
-			return nil, errors.New("参数类型不符，请检查动作定义")
+			return nil, fmt.Errorf("核对字段类型后修正，保留原始金额和对象：%w", err)
 		}
 		return encoded, nil
 	}
 	return json.Marshal(fields)
 }
 
-func normalizeAccountAmounts(fields map[string]json.RawMessage) error {
-	var color string
-	if json.Unmarshal(fields["color"], &color) == nil && strings.HasPrefix(color, "#") {
-		fields["color"], _ = json.Marshal(strings.TrimPrefix(color, "#"))
+func rawValue(value any) json.RawMessage { return json.RawMessage(jsonString(value)) }
+
+func scalar(raw json.RawMessage) string {
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		return text
 	}
-	for _, key := range []string{"balance", "creditCardLimit"} {
-		var value string
-		if raw, found := fields[key]; !found || string(raw) == "null" {
+	return string(raw)
+}
+
+func normalizeFields(fields map[string]json.RawMessage, t reflect.Type, depth int) error {
+	if depth > 5 || fields == nil {
+		return errors.New("请检查嵌套的子项")
+	}
+	for i := 0; i < t.NumField(); i++ {
+		f := t.Field(i)
+		key, options, _ := strings.Cut(f.Tag.Get("json"), ",")
+		raw := fields[key]
+		if len(raw) == 0 || string(raw) == "null" {
 			continue
-		} else if json.Unmarshal(raw, &value) != nil {
-			return errors.New("账户金额需要字符串")
 		}
+		ft := f.Type
+		if ft.Kind() == reflect.Pointer {
+			ft = ft.Elem()
+		}
+		if ft.Kind() == reflect.Slice && ft.Elem().Kind() == reflect.Pointer && ft.Elem().Elem().Kind() == reflect.Struct {
+			var rows []map[string]json.RawMessage
+			if json.Unmarshal(raw, &rows) != nil || len(rows) > 100 {
+				return fmt.Errorf("%s 应为不超过100项的对象数组", key)
+			}
+			for _, row := range rows {
+				if err := normalizeFields(row, ft.Elem().Elem(), depth+1); err != nil {
+					return err
+				}
+			}
+			fields[key] = rawValue(rows)
+		} else if _, err := strconv.ParseInt(scalar(raw), 10, 64); err == nil {
+			if strings.Contains(options, "string") {
+				fields[key] = rawValue(scalar(raw))
+			} else if (ft.Kind() >= reflect.Int && ft.Kind() <= reflect.Int64) || (ft.Kind() >= reflect.Uint && ft.Kind() <= reflect.Uint64) {
+				n, _ := strconv.ParseInt(scalar(raw), 10, 64)
+				fields[key] = rawValue(n)
+			}
+		}
+	}
+	switch t.Name() {
+	case "AccountCreateRequest", "TransactionCategoryCreateRequest", "TransactionCategoryCreateWithSubCategories":
+		defaultIcon := "1"
+		if t.Name() == "AccountCreateRequest" {
+			if fields["type"] == nil {
+				fields["type"] = rawValue(1)
+			}
+			if category, _ := strconv.Atoi(scalar(fields["category"])); category >= 1 && category <= 9 {
+				defaultIcon = []string{"1", "100", "100", "500", "600", "700", "800", "100", "110"}[category-1]
+			}
+		}
+		if icon, _ := strconv.ParseInt(scalar(fields["icon"]), 10, 64); icon <= 0 && scalar(fields["iconType"]) != "1" {
+			fields["icon"] = rawValue(defaultIcon)
+		}
+		if scalar(fields["color"]) == "" {
+			fields["color"] = rawValue("000000")
+		}
+	}
+	if color := scalar(fields["color"]); strings.HasPrefix(color, "#") {
+		fields["color"] = rawValue(color[1:])
+	}
+	for _, key := range []string{"balance", "creditCardLimit", "sourceAmount", "destinationAmount"} {
+		value := scalar(fields[key])
 		if value == "" {
 			continue
 		}
 		// Decimal notation is unambiguously major units; integer strings already follow the official API.
 		amount, err := utils.StringToInt64(value)
-		if strings.Contains(value, ".") {
+		if strings.Contains(value, ".") && len(value) <= 18 {
 			amount, err = utils.ParseAmount(value)
 		}
 		if err != nil || amount < models.MinimumTransactionAmount || amount > models.MaximumTransactionAmount {
 			return errors.New("金额格式无效，请使用范围内且最多两位小数的金额")
 		}
-		fields[key], _ = json.Marshal(utils.Int64ToString(amount))
-	}
-	if raw, found := fields["subAccounts"]; found && string(raw) != "null" {
-		var children []map[string]json.RawMessage
-		if json.Unmarshal(raw, &children) != nil {
-			return errors.New("子账户格式无效")
-		}
-		for _, child := range children {
-			if err := normalizeAccountAmounts(child); err != nil {
-				return err
+		if key == "balance" || key == "creditCardLimit" {
+			fields[key] = rawValue(utils.Int64ToString(amount))
+			if key == "creditCardLimit" && amount == 0 {
+				delete(fields, key)
 			}
+			if key == "balance" && amount != 0 && t.Name() == "AccountCreateRequest" && scalar(fields["balanceTime"]) == "" {
+				fields["balanceTime"] = rawValue(time.Now().Unix())
+			}
+		} else {
+			fields[key] = rawValue(amount)
 		}
-		fields["subAccounts"], _ = json.Marshal(children)
 	}
 	return nil
 }
@@ -322,10 +416,10 @@ func (e *Engine) invoke(ctx context.Context, token, timezone string, a *action, 
 		return string(encoded), nil
 	}
 	var result map[string]any
-	if json.Unmarshal(recorder.Body.Bytes(), &result) != nil {
+	if !decodeExact(recorder.Body.Bytes(), &result) || result["success"] == nil {
 		return "", fmt.Errorf("系统接口返回 HTTP %d", recorder.Code)
 	}
-	if recorder.Code >= 400 || result["success"] == false {
+	if recorder.Code >= 400 || result["success"] != true {
 		return recorder.Body.String(), errors.New("系统拒绝该操作，请查看执行记录")
 	}
 	redactTokens(result)
@@ -355,10 +449,16 @@ func publicDial(ctx context.Context, network, address string) (net.Conn, error) 
 
 func jsonString(value any) string { encoded, _ := json.Marshal(value); return string(encoded) }
 
+func decodeExact(data []byte, target any) bool {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	return json.Valid(data) && decoder.Decode(target) == nil
+}
+
 func safeToolResult(result string) string {
 	var file map[string]any
-	if json.Unmarshal([]byte(result), &file) == nil && file["fileBase64"] != nil {
-		return `{"success":true,"file":"导出文件已保存，请在 Web 助手执行记录下载"}`
+	if decodeExact([]byte(result), &file) && file["fileBase64"] != nil {
+		return `{"success":true,"file":"已生成文件，机器人私聊将尝试发送，网页执行记录也可下载"}`
 	}
 	if file != nil {
 		redactTokens(file)

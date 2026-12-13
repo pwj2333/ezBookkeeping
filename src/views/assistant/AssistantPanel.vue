@@ -7,6 +7,7 @@
 
         <template v-if="tab === 'chat'">
             <p v-if="!status?.enabled" class="notice">AI 尚未启用。请由实例管理员在模型连接中配置。</p>
+            <p v-else-if="status.adminDirectWrite" class="notice">管理员直接执行已开启。明确的修改、删除和批量操作会立即生效。票据和账单会先预览，请核对后回复“确认导入”。</p>
             <div class="toolbar"><button type="button" @click="newSession">新对话</button><button type="button" :disabled="loading" @click="refresh">刷新记录</button><span>会话时区：{{ timezone }}</span></div>
             <div class="conversation" aria-live="polite" aria-label="对话与执行结果">
                 <p v-if="!conversation.length" class="empty">例如：“查一下这个月餐饮花了多少钱”，或“今天午饭 35 元，用现金支付”。</p>
@@ -42,7 +43,7 @@
             <div class="toolbar"><button type="button" :disabled="!status?.feishuEnabled || busy" @click="bind('feishu')">生成飞书绑定码</button><button type="button" :disabled="!status?.wecomEnabled || busy" @click="bind('wecom')">生成企微绑定码</button></div>
             <pre v-if="bindingCode" class="binding-code">{{ bindingCode }}</pre>
             <ul><li v-for="binding in status?.bindings || []" :key="binding.id">{{ binding.channel === 'feishu' ? '飞书' : '企微' }} · {{ binding.sender }} · {{ binding.timezone }} <button type="button" @click="unbind(binding.id)">解绑</button></li></ul>
-            <p>机器人暂仅接受私聊。密码、双因素认证和需密码验证的操作请在原有网页完成。文件可在“对话”上传，再把附件编号发给机器人。</p>
+            <p>企微长连接和飞书均支持在私聊中接收票据图片和账单文件。请核对预览，直接说明更正内容或回复“确认导入”。导出的 CSV 或 TSV 会发回当前私聊。涉及密码和双因素认证的操作请在网页完成。</p>
         </template>
 
         <template v-else-if="tab === 'records'">
@@ -58,13 +59,16 @@
             <label>OpenAI 兼容 Base URL<input v-model.trim="config.baseUrl" type="url" placeholder="https://api.example.com/v1" /></label>
             <label>API Key<input v-model="config.apiKey" type="password" autocomplete="new-password" /></label>
             <label>Model<input v-model.trim="config.model" placeholder="支持工具调用的模型名称" /></label>
+            <label>视觉模型（选填）<input v-model.trim="config.visionModel" placeholder="默认使用上面的模型，复用同一服务" /></label>
+            <p>测试连接会用样图检查识图能力。收到票据或账单后会先展示预览，回复“确认导入”再入账。</p>
             <div class="columns"><label>请求超时（秒）<input v-model.number="config.timeout" type="number" min="5" max="90" required /></label><label>每轮工具步数<input v-model.number="config.maxSteps" type="number" min="1" max="24" required /></label><label>每用户每日任务数<input v-model.number="config.dailyLimit" type="number" min="1" max="10000" required /></label></div>
             <label class="check"><input type="checkbox" v-model="config.allowPrivateUrl" /> 允许本地／私有网络模型地址及 HTTP</label>
-            <label class="check"><input type="checkbox" v-model="config.autoCreate" /> 自动执行新增操作；修改和删除仍需本人确认</label>
+            <label class="check"><input type="checkbox" v-model="config.adminDirectWrite" /> 管理员直接执行明确的操作，包括删除和批量修改。附件导入仍需确认。</label>
+            <label class="check"><input type="checkbox" v-model="config.autoCreate" /> 其他情况下自动执行新增操作</label>
             <h2>飞书自建应用机器人</h2>
             <label class="check"><input type="checkbox" v-model="config.feishuEnabled" /> 启用飞书</label>
             <label>App ID<input v-model.trim="config.feishuAppId" /></label><label>App Secret<input v-model="config.feishuAppSecret" type="password" autocomplete="new-password" /></label><label>Verification Token<input v-model="config.feishuVerifyToken" type="password" autocomplete="new-password" /></label><label>Encrypt Key<input v-model="config.feishuEncryptKey" type="password" autocomplete="new-password" /></label>
-            <p>事件订阅：im.message.receive_v1。应用需消息接收和发送权限。回调地址：</p><code>{{ origin }}/integrations/feishu/events</code>
+            <p>请订阅 im.message.receive_v1 事件，开通私聊消息接收、发送和图片及文件资源读写权限。回调地址如下。</p><code>{{ origin }}/integrations/feishu/events</code>
             <h2>企业微信智能机器人（长连接 API）</h2>
             <label class="check"><input type="checkbox" v-model="config.wecomEnabled" /> 启用企微智能机器人</label>
             <label>BotID<input v-model.trim="config.wecomBotId" placeholder="企微机器人配置页的 BotID" /></label><label>长连接 Secret<input v-model="config.wecomBotSecret" type="password" autocomplete="new-password" placeholder="企微 API 模式专用 Secret" /></label>
@@ -83,8 +87,8 @@ import services from '@/lib/services.ts';
 
 interface Attachment { id: string; name: string; expires: number }
 interface Binding { id: string; channel: string; sender: string; timezone: string }
-interface Status { enabled: boolean; admin: boolean; uid: string; bindings: Binding[]; feishuEnabled: boolean; wecomEnabled: boolean; wecomConnection?: { state: string; message: string; updated: number } }
-interface Configuration { enabled: boolean; baseUrl: string; apiKey: string; model: string; timeout: number; maxSteps: number; dailyLimit: number; autoCreate: boolean; allowPrivateUrl: boolean; feishuEnabled: boolean; feishuAppId: string; feishuAppSecret: string; feishuVerifyToken: string; feishuEncryptKey: string; wecomEnabled: boolean; wecomMode: string; wecomBotId: string; wecomBotSecret: string; wecomToken: string; wecomAesKey: string }
+interface Status { enabled: boolean; admin: boolean; adminDirectWrite: boolean; uid: string; bindings: Binding[]; feishuEnabled: boolean; wecomEnabled: boolean; wecomConnection?: { state: string; message: string; updated: number } }
+interface Configuration { enabled: boolean; baseUrl: string; apiKey: string; model: string; visionModel: string; timeout: number; maxSteps: number; dailyLimit: number; autoCreate: boolean; adminDirectWrite: boolean; allowPrivateUrl: boolean; feishuEnabled: boolean; feishuAppId: string; feishuAppSecret: string; feishuVerifyToken: string; feishuEncryptKey: string; wecomEnabled: boolean; wecomMode: string; wecomBotId: string; wecomBotSecret: string; wecomToken: string; wecomAesKey: string }
 interface Operation { id: string; name: string; description: string; arguments: string; result: string; status: string }
 interface TaskEntry { task: { id: string; session: string; channel: string; input: string; output: string; status: string }; operations: Operation[] }
 const tab = ref('chat'); const status = ref<Status>(); const config = ref<Configuration>(); const tasks = ref<TaskEntry[]>([]);

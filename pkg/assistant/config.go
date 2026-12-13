@@ -32,6 +32,8 @@ type Config struct {
 	MaxSteps          int    `json:"maxSteps"`
 	DailyLimit        int    `json:"dailyLimit"`
 	AutoCreate        bool   `json:"autoCreate"`
+	AdminDirectWrite  bool   `json:"adminDirectWrite"`
+	VisionModel       string `json:"visionModel"`
 	AllowPrivateURL   bool   `json:"allowPrivateUrl"`
 	FeishuEnabled     bool   `json:"feishuEnabled"`
 	FeishuAppID       string `json:"feishuAppId"`
@@ -47,7 +49,7 @@ type Config struct {
 }
 
 func defaults() Config {
-	return Config{Timeout: 45, MaxSteps: 12, DailyLimit: 100, WecomMode: "websocket"}
+	return Config{Timeout: 45, MaxSteps: 12, DailyLimit: 100, WecomMode: "websocket", AdminDirectWrite: os.Getenv("EBK_ASSISTANT_ADMIN_DIRECT_WRITE") == "true"}
 }
 
 func (c Config) wecomSocket() bool { return c.WecomEnabled && c.WecomMode == "websocket" }
@@ -134,6 +136,9 @@ func (e *Engine) loadConfig() (Config, error) {
 }
 
 func validateConfig(c Config) error {
+	if len(c.VisionModel) > 200 {
+		return errors.New("视觉模型名称过长")
+	}
 	if c.Timeout < 5 || c.Timeout > 90 || c.MaxSteps < 1 || c.MaxSteps > 24 || c.DailyLimit < 1 || c.DailyLimit > 10000 {
 		return errors.New("请求超时须为 5–90 秒，工具步数 1–24，每日任务数 1–10000")
 	}

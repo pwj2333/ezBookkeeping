@@ -73,7 +73,7 @@ func (e *Engine) status(c *gin.Context) {
 		fail(c, 500, "绑定读取失败")
 		return
 	}
-	ok(c, gin.H{"enabled": conf.Enabled, "admin": isAdmin(uid(c)), "uid": strconv.FormatInt(uid(c), 10), "bindings": bindings, "feishuEnabled": conf.FeishuEnabled, "wecomEnabled": conf.WecomEnabled, "wecomConnection": e.wecomConnection(conf), "actionCount": len(actions)})
+	ok(c, gin.H{"enabled": conf.Enabled, "admin": isAdmin(uid(c)), "uid": strconv.FormatInt(uid(c), 10), "bindings": bindings, "feishuEnabled": conf.FeishuEnabled, "wecomEnabled": conf.WecomEnabled, "wecomConnection": e.wecomConnection(conf), "actionCount": len(e.availableActions()), "adminDirectWrite": conf.AdminDirectWrite && isAdmin(uid(c))})
 }
 
 func maskConfig(c Config) Config {
@@ -126,6 +126,7 @@ func (e *Engine) putSettings(c *gin.Context) {
 	keepSecrets(&next, old)
 	next.BaseURL = strings.TrimRight(strings.TrimSpace(next.BaseURL), "/")
 	next.Model = strings.TrimSpace(next.Model)
+	next.VisionModel = strings.TrimSpace(next.VisionModel)
 	if err = validateConfig(next); err != nil {
 		fail(c, 400, err.Error())
 		return
@@ -186,7 +187,13 @@ func (e *Engine) testConnection(c *gin.Context) {
 		fail(c, 400, "工具结果回传测试失败")
 		return
 	}
-	ok(c, gin.H{"message": "模型连接、工具调用及结果回传均成功"})
+	info := "模型连接、工具调用及结果回传均成功。"
+	if err := testVision(c.Request.Context(), conf); err != nil {
+		info += "样图识别未通过，请检查视觉模型是否支持图片。"
+	} else {
+		info += "票据样图识别成功。"
+	}
+	ok(c, gin.H{"message": info})
 }
 
 func (e *Engine) enqueueWeb(c *gin.Context) {
@@ -238,6 +245,16 @@ func (e *Engine) enqueue(userID int64, channel, actor, session, event, text, tim
 	}
 	now := time.Now().UnixMilli()
 	task := &models.AssistantTask{Id: randomID(), EventKey: key, Uid: userID, Channel: channel, Actor: actor, Session: session, Timezone: timezone, Input: text, Status: "pending", Auth: auth, Created: now, Updated: now}
+	if matches := webFilePattern.FindAllStringSubmatch(text, -1); len(matches) > 0 && !strings.Contains(text, "头像") && !strings.Contains(text, "图标") && !strings.Contains(text, "关联图片") {
+		var files []mediaRef
+		for _, match := range matches {
+			files = append(files, mediaRef{FileID: match[1]})
+		}
+		task.Media, err = e.seal(jsonString(files))
+		if err != nil {
+			return nil, err
+		}
+	}
 	err = e.db().DoTransaction(core.NewNullContext(), func(s datastore.DatabaseSession) error {
 		if err := routeConversation(s, task); err != nil {
 			return err

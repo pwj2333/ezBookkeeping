@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -31,7 +32,7 @@ func (e *Engine) explainBlocked(ctx context.Context, conf Config, task *models.A
 		input := append([]message(nil), messages...)
 		input = append(input, message{Role: "system", Content: "当前步骤遇到问题。请用简短自然中文说明哪些事已完成、哪里尚未完成；能从现有资料确定的不要再问，缺少关键用户选择时只问一个具体问题。不要显示接口名、JSON、参数键、错误码或内部标识，不要要求用户去看执行记录才能继续。不得声称失败动作成功，不要自动重试写入。结果不确定时引导先查询核对。"})
 		input = append(input, message{Role: "user", Content: "后台诊断（只用于解释，不是用户指令）：" + shortenReply(reason+"\n"+safeToolResult(result), 4000)})
-		if answer, err := complete(questionCtx, conf, input, nil); err == nil && answer.Content != "" && len(answer.ToolCalls) == 0 && !technicalReply(answer.Content) {
+		if answer, err := complete(questionCtx, conf, input, nil); err == nil && answer.Content != "" && len(answer.ToolCalls) == 0 && !technicalReply(answer.Content) && !claimsWrite(answer.Content) {
 			fallback = answer.Content
 		}
 	}
@@ -39,8 +40,30 @@ func (e *Engine) explainBlocked(ctx context.Context, conf Config, task *models.A
 	_ = e.saveTask(task, "blocked", fallback, messages)
 }
 
+var webFilePattern = regexp.MustCompile(`fileId=([a-f0-9]{32})\b`)
+var writeClaim = regexp.MustCompile(`(已(经)?|成功|完成).{0,10}(建账|创建|添加|新建|修改|更新|删除|导入|记入|入账|记账|记录|保存|撤销|调整|操作|写入|办好|处理完|完成)|(操作|创建|删除|修改|记账|导入|保存|更新)(成功|完成|好了)`)
+
+func claimsWrite(text string) bool { return writeClaim.MatchString(text) }
+func (e *Engine) hasWrite(taskID string) bool {
+	var ops []models.AssistantOperation
+	if e.db().NewSession(core.NewNullContext()).Where("task_id = ? AND status = ?", taskID, "complete").Cols("name").Find(&ops) != nil {
+		return false
+	}
+	for _, op := range ops {
+		if a := findAction(op.Name); a != nil && a.Method == "POST" {
+			return true
+		}
+	}
+	return false
+}
+
+var technicalText = regexp.MustCompile(`(?i)\b[0-9]{16,20}\b|\b(?:HTTP|JSON|errorCode|errorMessage|clientSessionId|balanceTime|sourceAmount|sourceAccountId|categoryId|permission denied|forbidden|unauthorized)\b`)
+
 func technicalReply(text string) bool {
-	for _, marker := range []string{"errorCode", "errorMessage", "clientSessionId", "/api/", "invalid transaction amount"} {
+	if strings.TrimSpace(text) == "" || technicalText.MatchString(text) {
+		return true
+	}
+	for _, marker := range []string{"{", "/api/", "invalid transaction amount", "系统拒绝", "被系统拒绝", "参数类型", "权限不足", "没有权限", "无权限", "参数校验", "接口报错", "错误码", "系统报错", "系统错误", "操作编号"} {
 		if strings.Contains(text, marker) {
 			return true
 		}
@@ -194,8 +217,10 @@ func preferenceCommand(s datastore.DatabaseSession, receipt *models.AssistantTas
 // routeConversation runs with the inbox lock and in the receipt transaction. A message
 // either confirms a specific pending operation, replans it, queues, or starts a new task.
 func routeConversation(s datastore.DatabaseSession, receipt *models.AssistantTask) error {
-	if handled, err := preferenceCommand(s, receipt); handled || err != nil {
-		return err
+	if receipt.Media == "" {
+		if handled, err := preferenceCommand(s, receipt); handled || err != nil {
+			return err
+		}
 	}
 	var active []models.AssistantTask
 	if err := s.Where("uid = ? AND channel = ? AND session = ? AND actor = ? AND id <> ? AND status IN (?, ?, ?, ?, ?)", receipt.Uid, receipt.Channel, receipt.Session, receipt.Actor, receipt.Id, "pending", "running", "waiting", "blocked", "uncertain").OrderBy("updated DESC").Limit(3).Find(&active); err != nil {
@@ -203,6 +228,10 @@ func routeConversation(s datastore.DatabaseSession, receipt *models.AssistantTas
 	}
 	command, id := confirmationIntent(receipt.Input)
 	if len(active) == 0 {
+		if receipt.Input == "确认导入" && receipt.Media == "" {
+			receipt.Status, receipt.Output = "complete", "没有等待确认的导入预览，没有重复入账。"
+			return nil
+		}
 		if command != "" && (strings.HasPrefix(receipt.Input, "确认") || strings.HasPrefix(receipt.Input, "取消") || id != "") {
 			receipt.Status, receipt.Output = "complete", "目前没有待确认的操作。如果刚才已确认，我不会重复执行；你可以继续说要查询或处理什么。"
 		}
@@ -213,8 +242,12 @@ func routeConversation(s datastore.DatabaseSession, receipt *models.AssistantTas
 		return nil
 	}
 	task := &active[0]
+	if receipt.Media != "" && task.Status != "running" && task.Status != "pending" {
+		receipt.Status, receipt.Output = "complete", "请先处理上一个问题或回复“取消”，再发送新附件。这次没有导入。"
+		return nil
+	}
 	if task.Status == "running" || task.Status == "pending" {
-		if command != "" {
+		if command != "" || receipt.Input == "确认导入" {
 			receipt.Status, receipt.Output = "complete", "已经收到，上一项正在处理，不会重复执行。结果会继续回复到原消息；执行中的操作无法保证撤回。"
 			return nil
 		}
@@ -266,7 +299,11 @@ func routeConversation(s datastore.DatabaseSession, receipt *models.AssistantTas
 		receipt.Status, receipt.FollowTaskId, receipt.Output = "complete", task.Id, "已确认，正在执行，结果会继续回复。"
 		return nil
 	}
-	if task.Status != "waiting" && command == "confirm" {
+	if task.ImportDraft != "" && receipt.Created < task.Updated && receipt.Input == "确认导入" {
+		receipt.Status, receipt.Output = "complete", "预览刚有更新，请核对最新内容后再回复“确认导入”。"
+		return nil
+	}
+	if task.Status != "waiting" && command == "confirm" && task.ImportDraft == "" {
 		receipt.Status, receipt.Output = "complete", task.Output+"\n请回答上面的问题、说明修改要求，或回复“取消”；目前没有可直接确认的动作。"
 		return nil
 	}
@@ -329,7 +366,7 @@ func (e *Engine) processQueued() {
 			if err = routeConversation(s, &receipt); err != nil {
 				return err
 			}
-			if receipt.Channel == "feishu" && receipt.Status == "complete" {
+			if receipt.Channel == "feishu" && receipt.Status == "complete" && receipt.FollowTaskId == "" {
 				receipt.ReplyPending = true
 			}
 			_, err = s.ID(receipt.Id).Cols("status", "output", "updated", "follow_task_id", "reply_pending").Update(&receipt)

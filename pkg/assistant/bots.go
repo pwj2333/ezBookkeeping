@@ -183,20 +183,12 @@ func (e *Engine) feishu(c *gin.Context) {
 		c.JSON(200, gin.H{"code": 0})
 		return
 	}
-	var content struct {
-		Text string `json:"text"`
-	}
-	if event.Event.Message.Type != "text" {
-		content.Text = "[暂不支持的消息类型，请发送文字或在网页导入票据]"
-	} else if json.Unmarshal([]byte(event.Event.Message.Content), &content) != nil {
-		c.Status(400)
-		return
-	}
+	text, files := feishuContent(event.Event.Message.Type, event.Event.Message.ID, event.Event.Message.Content)
 	if event.Header.Tenant == "" || event.Event.Sender.ID.OpenID == "" || event.Event.Message.ID == "" {
 		c.Status(400)
 		return
 	}
-	if _, err = e.receiveBot("feishu", event.Header.Tenant+":"+conf.FeishuAppID, event.Event.Sender.ID.OpenID, event.Event.Message.ID, content.Text); err != nil {
+	if _, err = e.receiveMedia("feishu", event.Header.Tenant+":"+conf.FeishuAppID, event.Event.Sender.ID.OpenID, event.Event.Message.ID, text, "", files); err != nil {
 		c.Status(503)
 		return
 	}
@@ -405,14 +397,21 @@ func (e *Engine) wecomStream(receipt *models.AssistantTask) (string, bool, error
 }
 
 func (e *Engine) receiveBot(channel, tenant, sender, event, text string, requestID ...string) (*models.AssistantTask, error) {
+	id := ""
+	if len(requestID) == 1 {
+		id = requestID[0]
+	}
+	return e.receiveMedia(channel, tenant, sender, event, text, id, nil)
+}
+func (e *Engine) receiveMedia(channel, tenant, sender, event, text, requestID string, files []mediaRef) (*models.AssistantTask, error) {
 	e.inboxMu.Lock()
 	defer e.inboxMu.Unlock()
 	actor := hash(channel + ":" + tenant + ":" + sender)
 	key := hash(channel + ":" + tenant + ":" + event)
 	route := map[string]string{"tenant": tenant, "sender": sender}
-	socket := channel == "wecom" && strings.HasPrefix(tenant, "aibot-ws:") && len(requestID) == 1 && requestID[0] != ""
+	socket := channel == "wecom" && strings.HasPrefix(tenant, "aibot-ws:") && requestID != ""
 	if socket {
-		route["req_id"] = requestID[0]
+		route["req_id"] = requestID
 	}
 	var existing models.AssistantTask
 	found, err := e.db().NewSession(core.NewNullContext()).Where("event_key = ?", key).Get(&existing)
@@ -444,7 +443,7 @@ func (e *Engine) receiveBot(channel, tenant, sender, event, text string, request
 	if timezone == "" {
 		timezone = "Asia/Shanghai"
 	}
-	if len(fields) == 2 && (fields[0] == "绑定" || fields[0] == "bind") {
+	if len(files) == 0 && len(fields) == 2 && (fields[0] == "绑定" || fields[0] == "bind") {
 		err = e.db().DoTransaction(core.NewNullContext(), func(s datastore.DatabaseSession) error {
 			var code models.AssistantLinkCode
 			ok, err := s.Where("hash = ? AND channel = ? AND used = ? AND expires > ?", hash(fields[1]), channel, false, time.Now().Unix()).Get(&code)
@@ -479,12 +478,16 @@ func (e *Engine) receiveBot(channel, tenant, sender, event, text string, request
 		if err != nil {
 			output = "绑定失败：" + err.Error()
 		} else {
-			output = "绑定成功。现在可以直接用文字查账、记账和管理账户；修改及删除会先请求确认。"
+			output = "绑定成功。现在可以直接查账、记账和管理账户，也可以发送票据或账单，核对预览后回复“确认导入”。"
 		}
 	} else if !found {
 		output = "请先登录 ezBookkeeping，进入 AI 助手 → 机器人绑定，生成绑定码后在此私聊发送。"
 	} else if strings.HasPrefix(text, "[暂不支持") {
-		output = "当前机器人支持文字对话。票据图片及文件请先在网页 AI 助手上传，再将附件编号和处理要求发给我。"
+		output = "请发送文字、票据图片或账单文件。"
+	} else if len(files) > 3 {
+		output = "请每次最多发送三个附件。"
+	} else if len(files) > 0 && text == "" {
+		text = "预览附件"
 	}
 	now := time.Now().UnixMilli()
 	status := "pending"
@@ -506,6 +509,12 @@ func (e *Engine) receiveBot(channel, tenant, sender, event, text string, request
 	// Sender routing stays outside the model conversation.
 	task := models.AssistantTask{Id: randomID(), EventKey: key, Uid: userID, Channel: channel, Actor: actor, Session: actor, Timezone: timezone, Input: text, Output: output, Status: status, Created: now, Updated: now, ReplyPending: socket || (channel == "feishu" && output != "")}
 	task.Auth = jsonString(route)
+	if status == "pending" && len(files) > 0 {
+		task.Media, err = e.seal(jsonString(files))
+		if err != nil {
+			return nil, err
+		}
+	}
 	if strings.HasPrefix(text, "绑定 ") || strings.HasPrefix(text, "bind ") {
 		task.Input = "[绑定账号]"
 	}
@@ -527,7 +536,7 @@ func (e *Engine) receiveBot(channel, tenant, sender, event, text string, request
 					task.Status, task.Output = "complete", "今天的处理次数已达上限，待确认和补充仍可继续，新的请求请稍后再发。"
 				}
 			}
-			if channel == "feishu" && task.Status == "complete" {
+			if channel == "feishu" && task.Status == "complete" && task.FollowTaskId == "" {
 				task.ReplyPending = true
 			}
 		}
@@ -618,8 +627,8 @@ func (e *Engine) deliverReplies(ctx context.Context) {
 			body = content
 		}
 		// Keep outbound Feishu replies concise while preserving confirmation commands.
-		if len(body) > 1900 {
-			body = shortenReply(body, 1500) + "\n完整内容请登录 Web 助手核对。"
+		if len(body) > 18000 {
+			body = shortenReply(body, 17000) + "\n完整内容请登录 Web 助手核对。"
 			if task.Status == "waiting" {
 				var op models.AssistantOperation
 				found, err := e.db().NewSession(core.NewNullContext()).Where("task_id = ? AND status = ?", task.Id, "waiting").Get(&op)
@@ -629,32 +638,45 @@ func (e *Engine) deliverReplies(ctx context.Context) {
 				body += "\n确认 " + op.Id + "\n取消 " + op.Id
 			}
 		}
-		err = e.sendBot(ctx, conf, task.Channel, route["tenant"], route["sender"], body)
+		err = e.sendBot(ctx, conf, &task, route["tenant"], route["sender"], body)
 		task.ReplyPending = err != nil
 		task.ReplyAttempts++
 		task.Updated = time.Now().UnixMilli()
 		_, _ = e.db().NewSession(core.NewNullContext()).ID(task.Id).Cols("reply_pending", "reply_attempts", "updated").Update(&task)
 	}
 }
-func (e *Engine) sendBot(ctx context.Context, c Config, channel, tenant, sender, text string) error {
-	if channel == "feishu" {
+func (e *Engine) sendBot(ctx context.Context, c Config, task *models.AssistantTask, tenant, sender, text string) error {
+	if task.Channel == "feishu" {
 		if !c.FeishuEnabled || !strings.HasSuffix(tenant, ":"+c.FeishuAppID) {
 			return errors.New("飞书配置已改变")
 		}
-		var token struct {
-			Code  int    `json:"code"`
-			Token string `json:"tenant_access_token"`
-		}
-		if err := platformRequest(ctx, "POST", "https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal", map[string]string{"app_id": c.FeishuAppID, "app_secret": c.FeishuAppSecret}, "", &token); err != nil {
+		token, err := feishuToken(ctx, c)
+		if err != nil {
 			return err
 		}
-		if token.Code != 0 || token.Token == "" {
-			return errors.New("飞书认证失败")
+		for {
+			file, err := e.pendingExport(task)
+			if err != nil {
+				return err
+			}
+			if file == nil {
+				break
+			}
+			if err = sendFeishuFile(ctx, token, sender, file); err != nil {
+				if task.ReplyAttempts < 2 {
+					return err
+				}
+				text = "文件已生成，但飞书未能接收。请在网页助手的执行记录中下载。"
+				break
+			}
+			if err = e.markDelivered(file.ID); err != nil {
+				return err
+			}
 		}
 		var result struct {
 			Code int `json:"code"`
 		}
-		if err := platformRequest(ctx, "POST", "https://open.feishu.cn/open-apis/im/v1/messages?receive_id_type=open_id", map[string]string{"receive_id": sender, "msg_type": "text", "content": jsonString(map[string]string{"text": text})}, token.Token, &result); err != nil {
+		if err := platformRequest(ctx, "POST", feishuBase+"im/v1/messages?receive_id_type=open_id", map[string]string{"receive_id": sender, "msg_type": "text", "content": jsonString(map[string]string{"text": text}), "uuid": hash(task.Id + text)[:32]}, token, &result); err != nil {
 			return err
 		}
 		if result.Code != 0 {

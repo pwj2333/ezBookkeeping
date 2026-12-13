@@ -30,6 +30,7 @@ import (
 	"github.com/mayswind/ezbookkeeping/pkg/api"
 	"github.com/mayswind/ezbookkeeping/pkg/core"
 	"github.com/mayswind/ezbookkeeping/pkg/datastore"
+	"github.com/mayswind/ezbookkeeping/pkg/errs"
 	"github.com/mayswind/ezbookkeeping/pkg/middlewares"
 	"github.com/mayswind/ezbookkeeping/pkg/models"
 	"github.com/mayswind/ezbookkeeping/pkg/services"
@@ -126,6 +127,7 @@ func request(e *Engine, token, method, path, body string) *httptest.ResponseReco
 }
 
 func TestActionCatalogueAndValidation(t *testing.T) {
+	require.Len(t, actions, 106)
 	routes, err := os.ReadFile("../../cmd/webserver.go")
 	require.NoError(t, err)
 	seen := map[string]bool{}
@@ -136,6 +138,10 @@ func TestActionCatalogueAndValidation(t *testing.T) {
 		covered[a.Method+" "+a.Path] = true
 		require.Contains(t, string(routes), `apiV1Route.`+a.Method+`("`+a.Path+`"`, a.Name)
 		require.NotNil(t, a.schema())
+		_, err = normalizeArguments(&a, []byte("{}"), "test")
+		if len(a.schema().Required) == 0 {
+			require.NoError(t, err, a.Name)
+		}
 		_, err = normalizeArguments(&a, []byte(`{"uid":"2"}`), "test")
 		require.Error(t, err, a.Name)
 	}
@@ -181,6 +187,271 @@ func TestActionCatalogueAndValidation(t *testing.T) {
 			require.False(t, present, a.Name+":"+key)
 		}
 	}
+}
+
+func registerLedger(t *testing.T, e *Engine) {
+	t.Helper()
+	v := binding.Validator.Engine().(*validator.Validate)
+	for name, f := range map[string]validator.Func{"validTransactionAmount": validators.ValidTransactionAmount, "validHexRGBColor": validators.ValidHexRGBColor, "validCurrency": validators.ValidCurrency, "notBlank": validators.NotBlank} {
+		require.NoError(t, v.RegisterValidation(name, f))
+	}
+	for name, handler := range map[string]func(*core.WebContext) (any, *errs.Error){
+		"accounts_create": api.Accounts.AccountCreateHandler, "accounts_get": api.Accounts.AccountGetHandler,
+		"accounts_modify": api.Accounts.AccountModifyHandler, "categories_create": api.TransactionCategories.CategoryCreateHandler,
+		"transactions_import": api.Transactions.TransactionImportHandler, "transactions_create": api.Transactions.TransactionCreateHandler,
+	} {
+		a := findAction(name)
+		e.router.Handle(a.Method, "/api/v1"+a.Path, func(c *gin.Context) {
+			wc := core.WrapWebContext(c, nil)
+			middlewares.TokenAuthorizationByHeader(e.config)(wc)
+			if c.IsAborted() {
+				return
+			}
+			if result, err := handler(wc); err != nil {
+				utils.PrintJsonErrorResult(wc, err)
+			} else {
+				utils.PrintJsonSuccessResult(wc, result)
+			}
+		})
+	}
+}
+
+func TestNamedTransactionAndFalseCompletion(t *testing.T) {
+	e, db, token := setup(t)
+	registerLedger(t, e)
+	t.Setenv("EBK_ASSISTANT_ADMIN_UIDS", "1")
+	conf := defaults()
+	conf.Enabled, conf.AllowPrivateURL, conf.AdminDirectWrite, conf.Model = true, true, true, "test"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload struct{ Messages []message }
+		require.NoError(t, json.NewDecoder(r.Body).Decode(&payload))
+		answer := message{Role: "assistant", Content: "已记账"}
+		if !strings.Contains(jsonString(payload.Messages), `"role":"tool"`) {
+			call := toolCall{ID: "new", Type: "function"}
+			call.Function.Name = "execute_action"
+			call.Function.Arguments = `{"name":"transactions_create","arguments":{"type":3,"sourceAccountName":"现金","categoryName":"午餐","sourceAmount":"12.34"}}`
+			answer.ToolCalls = []toolCall{call}
+		}
+		_ = json.NewEncoder(w).Encode(gin.H{"choices": []any{gin.H{"message": answer}}})
+	}))
+	defer server.Close()
+	conf.BaseURL = server.URL
+	setConfig(t, e, conf)
+	auth, err := e.seal(token)
+	require.NoError(t, err)
+	for i, text := range []string{"记录一笔支出", "用现金记午餐 12.34 元"} {
+		task, err := e.enqueue(1, "web", "", randomID(), randomID(), text, "Asia/Shanghai", auth)
+		require.NoError(t, err)
+		e.run(context.Background(), task)
+		if i == 0 {
+			require.Equal(t, "blocked", task.Status)
+			require.NotContains(t, task.Output, "已记账")
+		} else {
+			require.Equal(t, "complete", task.Status, task.Output)
+		}
+		count, err := db.Count(new(models.Account))
+		require.NoError(t, err)
+		require.EqualValues(t, i, count)
+	}
+	var tx models.Transaction
+	found, err := db.Get(&tx)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.EqualValues(t, 1234, tx.Amount)
+	require.EqualValues(t, 480, tx.TimezoneUtcOffset)
+}
+
+func TestDirectAdminResumeAndEditRealAccount(t *testing.T) {
+	e, db, token := setup(t)
+	registerLedger(t, e)
+	t.Setenv("EBK_ASSISTANT_ADMIN_UIDS", "1")
+	conf := defaults()
+	conf.Enabled, conf.AdminDirectWrite = true, true
+	var account models.Account
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		answer := message{Role: "assistant", Content: "已修改账户名称。"}
+		var payload struct{ Messages []message }
+		require.NoError(t, json.NewDecoder(r.Body).Decode(&payload))
+		if payload.Messages[len(payload.Messages)-1].Role != "tool" {
+			call := toolCall{ID: "edit", Type: "function"}
+			call.Function.Name = "execute_action"
+			call.Function.Arguments = fmt.Sprintf(`{"name":"accounts_modify","arguments":{"id":%d,"name":"新名称"}}`, account.AccountId)
+			answer.ToolCalls = []toolCall{call}
+		}
+		_ = json.NewEncoder(w).Encode(gin.H{"choices": []any{gin.H{"message": answer}}})
+	}))
+	defer model.Close()
+	conf.AllowPrivateURL, conf.BaseURL, conf.Model = true, model.URL, "test"
+	setConfig(t, e, conf)
+	auth, err := e.seal(token)
+	require.NoError(t, err)
+	start := time.Now().Add(-time.Hour).Unix()
+	call := toolCall{ID: "create", Type: "function"}
+	call.Function.Name = "execute_action"
+	call.Function.Arguments = fmt.Sprintf(`{"name":"accounts_create","arguments":{"category":2,"type":1,"name":"示例银行","balance":"14103059","balanceTime":%d,"creditCardLimit":"0","currency":"CNY","color":"#00875A","icon":"bank","comment":"保留备注"}}`, start)
+	for i, text := range []string{"示例银行，记为初始余额", "帮我记账我现在银行卡里有141030.59元", "为什么被拒绝了"} {
+		task := models.AssistantTask{Id: randomID(), EventKey: randomID(), Uid: 1, Session: "resume", Channel: "web", Created: (start + int64(i)) * 1000, Status: "complete", Input: text}
+		if i == 1 {
+			task.Messages = jsonString([]message{{Role: "assistant", ToolCalls: []toolCall{call}}, {Role: "tool", ToolCallID: "create", Content: `{"error":"参数类型不符，请检查动作定义"}`}})
+		}
+		_, err = db.Insert(&task)
+		require.NoError(t, err)
+	}
+	count, err := db.Count(new(models.Account))
+	require.NoError(t, err)
+	require.Zero(t, count)
+	for i, text := range []string{"继续刚才那笔", "继续刚才那笔", "把账户改名为新名称"} {
+		task, err := e.enqueue(1, "web", "", "resume", randomID(), text, "Asia/Shanghai", auth)
+		require.NoError(t, err)
+		e.run(context.Background(), task)
+		require.Equal(t, "complete", task.Status, task.Output)
+		account = models.Account{}
+		found, err := db.Get(&account)
+		require.NoError(t, err)
+		require.True(t, found)
+		require.EqualValues(t, 14103059, account.Balance)
+		require.EqualValues(t, 100, account.Icon)
+		require.Equal(t, "保留备注", account.Comment)
+		if i == 2 {
+			require.Equal(t, "新名称", account.Name)
+		}
+	}
+	var tx []models.Transaction
+	require.NoError(t, db.Find(&tx))
+	require.Len(t, tx, 1)
+	require.Equal(t, start, tx[0].TransactionTime/1000)
+	require.Equal(t, models.TRANSACTION_DB_TYPE_MODIFY_BALANCE, tx[0].Type)
+}
+
+func TestPreviewCorrectConfirmAndDeduplicate(t *testing.T) {
+	e, db, token := setup(t)
+	registerLedger(t, e)
+	conf := defaults()
+	conf.Enabled, conf.AdminDirectWrite = true, true
+	t.Setenv("EBK_ASSISTANT_ADMIN_UIDS", "1")
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload map[string]any
+		require.NoError(t, json.NewDecoder(r.Body).Decode(&payload))
+		require.Nil(t, payload["tools"])
+		_ = json.NewEncoder(w).Encode(gin.H{"choices": []any{gin.H{"message": message{Role: "assistant", Content: `[{"row":0,"Account":"现金"}]`}}}})
+	}))
+	defer model.Close()
+	conf.AllowPrivateURL, conf.BaseURL, conf.Model = true, model.URL, "test"
+	setConfig(t, e, conf)
+	auth, err := e.seal(token)
+	require.NoError(t, err)
+	row := "2025-05-03 12:34:00,支出,35.21,银行卡,午餐\n"
+	file, err := e.storeAttachment(1, "账单.csv", []byte("交易时间,收支,金额,账户,分类\n"+row+row))
+	require.NoError(t, err)
+	for i, text := range []string{"fileId=" + file.Id, "全部用现金账户", "确认导入", "确认导入", "fileId=" + file.Id, "全部用现金账户"} {
+		task, err := e.enqueue(1, "web", "", "files", randomID(), text, "Asia/Shanghai", auth)
+		require.NoError(t, err)
+		if task.FollowTaskId != "" {
+			id := task.FollowTaskId
+			task = &models.AssistantTask{}
+			_, err = db.ID(id).Get(task)
+			require.NoError(t, err)
+		}
+		if task.Status == "pending" {
+			e.run(context.Background(), task)
+		}
+		if i == 0 || i == 1 || i == 4 {
+			require.Equal(t, "blocked", task.Status, task.Output)
+			require.Contains(t, task.Output, "确认导入")
+		}
+		if i == 1 {
+			require.Contains(t, task.Output, "现金")
+		}
+		if i == 2 {
+			require.Contains(t, task.Output, "已导入 1 笔")
+		}
+		if i == 5 {
+			require.Contains(t, task.Output, "没有需要导入")
+		}
+		for _, bean := range []any{new(models.Account), new(models.TransactionCategory), new(models.Transaction)} {
+			count, err := db.Count(bean)
+			require.NoError(t, err)
+			if i < 2 {
+				require.Zero(t, count)
+			} else if _, ok := bean.(*models.TransactionCategory); ok {
+				require.EqualValues(t, 2, count)
+			} else {
+				require.EqualValues(t, 1, count)
+			}
+		}
+	}
+}
+
+func TestBotMediaAndVision(t *testing.T) {
+	text, files := wecomContent([]byte(`{"msgtype":"mixed","mixed":{"msg_item":[{"msgtype":"text","text":{"content":"发票"}},{"msgtype":"image","image":{"url":"https://example.test","aeskey":"abc"}}]}}`))
+	require.Equal(t, "发票", text)
+	require.Len(t, files, 1)
+	require.Equal(t, "abc", files[0].AESKey)
+	text, files = feishuContent("post", "om_test", `{"content":[[{"tag":"text","text":"票据"},{"tag":"img","image_key":"img_test"}]]}`)
+	require.Equal(t, "票据", text)
+	require.Len(t, files, 1)
+	require.Equal(t, "img_test", files[0].Key)
+	_, files = feishuContent("file", "om_test", `{"file_key":"file_test","file_name":"bill.xlsx"}`)
+	require.Equal(t, "bill.xlsx", files[0].Name)
+	key := bytes.Repeat([]byte("a"), 32)
+	block, err := aes.NewCipher(key)
+	require.NoError(t, err)
+	data := append([]byte("file"), bytes.Repeat([]byte{28}, 28)...)
+	cipher.NewCBCEncrypter(block, key[:16]).CryptBlocks(data, data)
+	plain, err := decryptMedia(data, base64.RawStdEncoding.EncodeToString(key))
+	require.NoError(t, err)
+	require.Equal(t, "file", string(plain))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		require.Contains(t, string(body), "data:image/png;base64,")
+		require.Contains(t, string(body), `"model":"vision"`)
+		require.NotContains(t, string(body), "28.57")
+		_ = json.NewEncoder(w).Encode(gin.H{"choices": []any{gin.H{"message": message{Role: "assistant", Content: "28.57"}}}})
+	}))
+	defer server.Close()
+	require.NoError(t, testVision(context.Background(), Config{Model: "chat", VisionModel: "vision", BaseURL: server.URL, AllowPrivateURL: true, Timeout: 5}))
+}
+
+func TestPartialImportResumesAtUncommittedRow(t *testing.T) {
+	e, db, token := setup(t)
+	conf := defaults()
+	conf.Enabled = true
+	setConfig(t, e, conf)
+	auth, err := e.seal(token)
+	require.NoError(t, err)
+	task, err := e.enqueue(1, "web", "", "batch", randomID(), "预览", "Asia/Shanghai", auth)
+	require.NoError(t, err)
+	_, err = db.Insert(&models.Account{AccountId: 11, Uid: 1, Name: "现金", Currency: "CNY", Type: models.ACCOUNT_TYPE_SINGLE_ACCOUNT}, &models.TransactionCategory{CategoryId: 12, Uid: 1, Type: models.CATEGORY_TYPE_EXPENSE, Name: "餐饮", ParentCategoryId: 10})
+	require.NoError(t, err)
+	var sizes []int
+	e.router.POST("/api/v1/transactions/import.json", func(c *gin.Context) {
+		var req models.TransactionImportRequest
+		require.NoError(t, json.NewDecoder(c.Request.Body).Decode(&req))
+		size := len(req.Transactions)
+		sizes = append(sizes, size)
+		if len(sizes) == 1 {
+			c.JSON(400, gin.H{"success": false, "context": gin.H{"importedCount": 2, "totalCount": size}})
+			return
+		}
+		c.JSON(200, gin.H{"success": true, "result": gin.H{"finished": true, "importedCount": size, "totalCount": size}})
+	})
+	var draft importDraft
+	for i := 1; i <= 105; i++ {
+		draft.Rows = append(draft.Rows, billRow{Type: 3, Account: "现金", Category: "餐饮", Amount: strconv.Itoa(i), Date: "2025-12-21"})
+	}
+	p, _, err := planBill(task, &draft, 0)
+	require.NoError(t, err)
+	require.NotNil(t, p)
+	require.Error(t, e.commitBill(context.Background(), task, token, &draft, p))
+	require.Equal(t, 2, draft.Done)
+	p, _, err = planBill(task, &draft, 0)
+	require.NoError(t, err)
+	require.NotNil(t, p)
+	require.EqualValues(t, 300, p.Items[0].SourceAmount)
+	draft.Attempt++
+	require.NoError(t, e.commitBill(context.Background(), task, token, &draft, p))
+	require.Equal(t, 105, draft.Done)
+	require.Equal(t, []int{50, 50, 50, 3}, sizes)
 }
 
 func TestEncryptedConfigAndAdminBoundary(t *testing.T) {

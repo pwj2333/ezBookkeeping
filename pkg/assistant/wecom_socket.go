@@ -197,6 +197,7 @@ func (e *Engine) serveWecomSocket(ctx context.Context, conf Config, conn *websoc
 	defer ticker.Stop()
 	defer heartbeat.Stop()
 	sent := map[string]wecomSentReply{}
+	var upload wecomUpload
 	pingID := ""
 	pingAt := time.Time{}
 	for {
@@ -217,6 +218,16 @@ func (e *Engine) serveWecomSocket(ctx context.Context, conf Config, conn *websoc
 			}
 		case frame := <-frames:
 			if frame.Cmd == "" && frame.ErrorCode != nil {
+				if upload.file != nil && frame.Headers.RequestID == upload.request {
+					if err := e.advanceUpload(conn, &upload, frame); err != nil {
+						upload.task.ReplyAttempts++
+						if _, err = e.db().NewSession(core.NewNullContext()).ID(upload.task.Id).Cols("reply_attempts").Update(&upload.task); err != nil {
+							return err
+						}
+						upload = wecomUpload{}
+					}
+					continue
+				}
 				if frame.Headers.RequestID == pingID {
 					if *frame.ErrorCode != 0 {
 						return errors.New("企微心跳失败")
@@ -266,7 +277,13 @@ func (e *Engine) serveWecomSocket(ctx context.Context, conf Config, conn *websoc
 				return errors.New("企微心跳响应超时")
 			}
 		}
-		if err := e.pushWecomReplies(conf, conn, sent); err != nil {
+		if upload.file != nil && time.Since(upload.sent) > 20*time.Second {
+			if _, err := e.db().NewSession(core.NewNullContext()).ID(upload.task.Id).Cols("reply_attempts").Update(&models.AssistantTask{ReplyAttempts: 3}); err != nil {
+				return err
+			}
+			upload = wecomUpload{}
+		}
+		if err := e.pushWecomReplies(conf, conn, sent, &upload); err != nil {
 			return err
 		}
 	}
@@ -316,15 +333,12 @@ func (e *Engine) receiveWecomFrame(conf Config, conn *websocket.Conn, frame weco
 	if msg.ChatType != "single" {
 		return nil
 	}
-	text := msg.Text.Content
-	if msg.Type != "text" {
-		text = "[暂不支持的消息类型]"
-	}
-	_, err := e.receiveBot("wecom", wecomTenant(conf, msg.BotID), msg.From.UserID, msg.ID, text, frame.Headers.RequestID)
+	text, files := wecomContent(frame.Body)
+	_, err := e.receiveMedia("wecom", wecomTenant(conf, msg.BotID), msg.From.UserID, msg.ID, text, frame.Headers.RequestID, files)
 	return err
 }
 
-func (e *Engine) pushWecomReplies(conf Config, conn *websocket.Conn, sent map[string]wecomSentReply) error {
+func (e *Engine) pushWecomReplies(conf Config, conn *websocket.Conn, sent map[string]wecomSentReply, upload *wecomUpload) error {
 	var tasks []models.AssistantTask
 	if err := e.db().NewSession(core.NewNullContext()).Where("channel = ? AND reply_pending = ?", "wecom", true).OrderBy("created ASC").Limit(32).Find(&tasks); err != nil {
 		return err
@@ -356,6 +370,29 @@ func (e *Engine) pushWecomReplies(conf Config, conn *websocket.Conn, sent map[st
 			}
 			if previous.Content == content && previous.Finish == finish {
 				continue
+			}
+		}
+		if finish {
+			if upload.task.Id == task.Id {
+				continue
+			}
+			file, err := e.pendingExport(&task)
+			if err != nil {
+				return err
+			}
+			if file != nil {
+				if upload.file != nil {
+					continue
+				}
+				if task.ReplyAttempts >= 3 {
+					content = "已生成文件，企微尚未确认接收。可在网页助手的执行记录中下载。"
+				} else {
+					*upload = wecomUpload{task: task, file: file, sender: route["sender"]}
+					if err = upload.send(conn, "aibot_upload_media_init", map[string]any{"type": "file", "filename": file.Name, "total_size": len(file.Data), "total_chunks": (len(file.Data) + chunkBytes - 1) / chunkBytes}); err != nil {
+						return err
+					}
+					continue
+				}
 			}
 		}
 		body := map[string]any{"msgtype": "stream", "stream": map[string]any{"id": task.Id, "finish": finish, "content": content}}
